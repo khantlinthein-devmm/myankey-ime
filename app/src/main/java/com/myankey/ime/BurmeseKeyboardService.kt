@@ -22,7 +22,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.Space
@@ -133,16 +135,16 @@ class BurmeseKeyboardService : InputMethodService() {
     private lateinit var rootBg: LinearLayout
     private lateinit var railLeft: LinearLayout
     private lateinit var railRight: LinearLayout
-    private lateinit var btnExpandFromLeft: TextView
-    private lateinit var btnSwitchToLeft: TextView
-    private lateinit var btnExpandFromRight: TextView
-    private lateinit var btnSwitchToRight: TextView
+    private lateinit var btnExpandFromLeft: ImageButton
+    private lateinit var btnSwitchToLeft: ImageButton
+    private lateinit var btnExpandFromRight: ImageButton
+    private lateinit var btnSwitchToRight: ImageButton
     private lateinit var keysContainer: LinearLayout
     private lateinit var emojiPanel: LinearLayout
     private lateinit var emojiTabs: LinearLayout
     private lateinit var emojiGrid: LinearLayout
     private lateinit var btnEmojiClose: TextView
-    private lateinit var btnEmojiBackspace: TextView
+    private lateinit var btnEmojiBackspace: ImageButton
     private lateinit var clipboardPanel: LinearLayout
     private lateinit var clipboardList: LinearLayout
     private lateinit var txtClipTitle: TextView
@@ -155,21 +157,23 @@ class BurmeseKeyboardService : InputMethodService() {
     private lateinit var row3: LinearLayout
     private lateinit var rowBottom: LinearLayout
     private lateinit var toolbarActions: LinearLayout
-    private lateinit var btnEmojiPanel: TextView
-    private lateinit var btnClipboardPanel: TextView
-    private lateinit var btnVoiceInput: TextView
-    private lateinit var btnOneHanded: TextView
+    private lateinit var btnEmojiPanel: ImageButton
+    private lateinit var btnClipboardPanel: ImageButton
+    private lateinit var btnVoiceInput: ImageButton
+    private lateinit var btnOneHanded: ImageButton
 
     private lateinit var candidateContainer: LinearLayout
     private lateinit var modeBadge: TextView
-    private lateinit var btnShift: TextView
+    private lateinit var btnShift: FrameLayout
+    private lateinit var imgShift: ImageView
+    private lateinit var txtShift: TextView
     private lateinit var btnSymbols: TextView
     private lateinit var btnGlobe: ImageButton
     private lateinit var btnComma: TextView
     private lateinit var btnSpace: TextView
     private lateinit var btnPeriod: TextView
-    private lateinit var btnEnter: TextView
-    private lateinit var btnBackspace: TextView
+    private lateinit var btnEnter: ImageButton
+    private lateinit var btnBackspace: ImageButton
     private lateinit var row2LeftSpacer: Space
     private lateinit var row2RightSpacer: Space
     private lateinit var keySemi: TextView
@@ -287,6 +291,8 @@ class BurmeseKeyboardService : InputMethodService() {
         candidateContainer = rootView.findViewById(R.id.candidate_container)
         modeBadge = rootView.findViewById(R.id.mode_indicator)
         btnShift = rootView.findViewById(R.id.btn_shift)
+        imgShift = rootView.findViewById(R.id.img_shift)
+        txtShift = rootView.findViewById(R.id.txt_shift)
         btnSymbols = rootView.findViewById(R.id.btn_symbols)
         btnGlobe = rootView.findViewById(R.id.btn_globe)
         btnComma = rootView.findViewById(R.id.btn_comma)
@@ -499,7 +505,9 @@ class BurmeseKeyboardService : InputMethodService() {
             setColor(themeColors.badgeBg)
         }
 
-        btnOneHanded.setTextColor(themeColors.subText)
+        for (tb in listOf(btnEmojiPanel, btnClipboardPanel, btnVoiceInput, btnOneHanded)) {
+            tb.setColorFilter(themeColors.subText)
+        }
         txtClipTitle.setTextColor(themeColors.letterText)
 
         for (nm in numberMappings) {
@@ -534,12 +542,8 @@ class BurmeseKeyboardService : InputMethodService() {
         )
         btnSpace.setTextColor(themeColors.subText)
 
-        val modViews = listOf(
-            btnBackspace, btnSymbols, btnComma, btnPeriod,
-            btnEmojiClose, btnEmojiBackspace,
-            btnExpandFromLeft, btnSwitchToLeft, btnExpandFromRight, btnSwitchToRight
-        )
-        for (v in modViews) {
+        val modTextViews = listOf(btnSymbols, btnComma, btnPeriod, btnEmojiClose)
+        for (v in modTextViews) {
             v.background = ThemePalette.makeKeyDrawable(
                 themeColors.modifierFace,
                 themeColors.modifierShadow,
@@ -549,13 +553,19 @@ class BurmeseKeyboardService : InputMethodService() {
             v.setTextColor(themeColors.modifierText)
         }
 
-        btnGlobe.background = ThemePalette.makeKeyDrawable(
-            themeColors.modifierFace,
-            themeColors.modifierShadow,
-            themeColors.modifierPressed,
-            radius
+        val modImageButtons = listOf(
+            btnBackspace, btnEmojiBackspace, btnGlobe,
+            btnExpandFromLeft, btnSwitchToLeft, btnExpandFromRight, btnSwitchToRight
         )
-        btnGlobe.setColorFilter(themeColors.modifierText)
+        for (ib in modImageButtons) {
+            ib.background = ThemePalette.makeKeyDrawable(
+                themeColors.modifierFace,
+                themeColors.modifierShadow,
+                themeColors.modifierPressed,
+                radius
+            )
+            ib.setColorFilter(themeColors.modifierText)
+        }
 
         btnEnter.background = ThemePalette.makeKeyDrawable(
             themeColors.actionFace,
@@ -563,7 +573,7 @@ class BurmeseKeyboardService : InputMethodService() {
             themeColors.actionPressed,
             radius
         )
-        btnEnter.setTextColor(themeColors.actionText)
+        btnEnter.setColorFilter(themeColors.actionText)
 
         val rowHeightDp = when (heightKey) {
             "compact" -> 39f
@@ -621,12 +631,19 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun renderEmojiTabs() {
         emojiTabs.removeAllViews()
-        val tabLabels = listOf("🕒") + EmojiData.categories.map { it.label }
-        tabLabels.forEachIndexed { idx, label ->
-            val tab = TextView(this).apply {
-                text = label
-                textSize = 17f
-                gravity = Gravity.CENTER
+        val tabIcons = listOf(
+            R.drawable.ic_recent,
+            R.drawable.ic_emoji,
+            R.drawable.ic_hand,
+            R.drawable.ic_heart,
+            R.drawable.ic_food,
+            R.drawable.ic_sparkles
+        )
+        tabIcons.forEachIndexed { idx, iconRes ->
+            val tab = ImageView(this).apply {
+                setImageResource(iconRes)
+                scaleType = ImageView.ScaleType.CENTER
+                setColorFilter(if (idx == selectedEmojiTab) themeColors.badgeText else themeColors.subText)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                     marginEnd = dp(2f)
                 }
@@ -729,8 +746,19 @@ class BurmeseKeyboardService : InputMethodService() {
                 }
             }
 
+            if (item.pinned) {
+                val pinBadge = ImageView(this).apply {
+                    setImageResource(R.drawable.ic_pin)
+                    setColorFilter(themeColors.badgeText)
+                    layoutParams = LinearLayout.LayoutParams(dp(16f), dp(16f)).apply {
+                        marginEnd = dp(6f)
+                    }
+                }
+                row.addView(pinBadge)
+            }
+
             val textTv = TextView(this).apply {
-                text = if (item.pinned) "📌 ${item.text}" else item.text
+                text = item.text
                 textSize = 13.5f
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
@@ -768,11 +796,12 @@ class BurmeseKeyboardService : InputMethodService() {
                 row.addView(zgBtn)
             }
 
-            val pinBtn = TextView(this).apply {
-                text = if (item.pinned) "★" else "☆"
-                textSize = 16f
-                setTextColor(themeColors.subText)
-                setPadding(dp(8f), dp(4f), dp(6f), dp(4f))
+            val pinBtn = ImageButton(this).apply {
+                setImageResource(R.drawable.ic_pin)
+                setColorFilter(if (item.pinned) themeColors.badgeText else themeColors.subText)
+                background = null
+                setPadding(dp(8f), dp(6f), dp(6f), dp(6f))
+                contentDescription = "Pin clip"
                 setOnClickListener {
                     performKeyHaptic(it)
                     clipboardStore.togglePin(item.text)
@@ -781,11 +810,12 @@ class BurmeseKeyboardService : InputMethodService() {
             }
             row.addView(pinBtn)
 
-            val delBtn = TextView(this).apply {
-                text = "✕"
-                textSize = 14f
-                setTextColor(themeColors.subText)
-                setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
+            val delBtn = ImageButton(this).apply {
+                setImageResource(R.drawable.ic_delete)
+                setColorFilter(themeColors.subText)
+                background = null
+                setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
+                contentDescription = "Delete clip"
                 setOnClickListener {
                     performKeyHaptic(it)
                     clipboardStore.deleteItem(item.text)
@@ -1090,49 +1120,51 @@ class BurmeseKeyboardService : InputMethodService() {
         if (!::themeColors.isInitialized) return
         val radius = dpF(6f)
         if (isSymbolMode) {
-            btnShift.text = if (symbolPage == 0) "=\\<" else "?123"
+            imgShift.visibility = View.GONE
+            txtShift.visibility = View.VISIBLE
+            txtShift.text = if (symbolPage == 0) "=\\<" else "?123"
+            txtShift.setTextColor(themeColors.modifierText)
             btnShift.background = ThemePalette.makeKeyDrawable(
                 themeColors.modifierFace,
                 themeColors.modifierShadow,
                 themeColors.modifierPressed,
                 radius
             )
-            btnShift.setTextColor(themeColors.modifierText)
-            btnShift.textSize = 13f
             return
         }
 
-        btnShift.textSize = 18f
+        txtShift.visibility = View.GONE
+        imgShift.visibility = View.VISIBLE
         when (shiftState) {
             ShiftState.OFF -> {
-                btnShift.text = "⇧"
+                imgShift.setImageResource(R.drawable.ic_shift)
+                imgShift.setColorFilter(themeColors.modifierText)
                 btnShift.background = ThemePalette.makeKeyDrawable(
                     themeColors.modifierFace,
                     themeColors.modifierShadow,
                     themeColors.modifierPressed,
                     radius
                 )
-                btnShift.setTextColor(themeColors.modifierText)
             }
             ShiftState.SHIFTED -> {
-                btnShift.text = "⇧"
+                imgShift.setImageResource(R.drawable.ic_shift_filled)
+                imgShift.setColorFilter(themeColors.actionText)
                 btnShift.background = ThemePalette.makeKeyDrawable(
                     themeColors.actionFace,
                     themeColors.actionShadow,
                     themeColors.actionPressed,
                     radius
                 )
-                btnShift.setTextColor(themeColors.actionText)
             }
             ShiftState.CAPS_LOCK -> {
-                btnShift.text = "⇪"
+                imgShift.setImageResource(R.drawable.ic_caps_lock)
+                imgShift.setColorFilter(themeColors.actionText)
                 btnShift.background = ThemePalette.makeKeyDrawable(
                     themeColors.actionFace,
                     themeColors.actionShadow,
                     themeColors.actionPressed,
                     radius
                 )
-                btnShift.setTextColor(themeColors.actionText)
             }
         }
     }
@@ -1142,36 +1174,17 @@ class BurmeseKeyboardService : InputMethodService() {
         val noActionFlag = info != null && (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
         val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
         if (noActionFlag) {
-            btnEnter.text = "↵"
-            btnEnter.textSize = 19f
+            btnEnter.setImageResource(R.drawable.ic_enter)
             return
         }
-        when (action) {
-            EditorInfo.IME_ACTION_SEARCH -> {
-                btnEnter.text = "🔍"
-                btnEnter.textSize = 16f
-            }
-            EditorInfo.IME_ACTION_GO -> {
-                btnEnter.text = "Go"
-                btnEnter.textSize = 14f
-            }
-            EditorInfo.IME_ACTION_SEND -> {
-                btnEnter.text = "Send"
-                btnEnter.textSize = 13f
-            }
-            EditorInfo.IME_ACTION_NEXT -> {
-                btnEnter.text = "Next"
-                btnEnter.textSize = 13f
-            }
-            EditorInfo.IME_ACTION_DONE -> {
-                btnEnter.text = "Done"
-                btnEnter.textSize = 13f
-            }
-            else -> {
-                btnEnter.text = "↵"
-                btnEnter.textSize = 19f
-            }
+        val iconRes = when (action) {
+            EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_search
+            EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_arrow_forward
+            EditorInfo.IME_ACTION_SEND -> R.drawable.ic_send
+            EditorInfo.IME_ACTION_DONE -> R.drawable.ic_check
+            else -> R.drawable.ic_enter
         }
+        btnEnter.setImageResource(iconRes)
     }
 
     fun onCharacterKey(ch: String) {
