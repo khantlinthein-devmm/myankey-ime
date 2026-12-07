@@ -10,9 +10,6 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 @Entity(tableName = "learned_words")
@@ -79,13 +76,11 @@ class UserLearningRepository(db: UserLearningDatabase) {
     val cachedUnigrams = ConcurrentHashMap<String, Int>()
     val cachedBigrams = ConcurrentHashMap<String, MutableMap<String, Int>>()
 
-    init {
-        CoroutineScope(Dispatchers.IO).launch {
-            dao.getTopWords().forEach { cachedUnigrams[it.word] = it.frequency }
-            dao.getTopBigrams().forEach {
-                val map = cachedBigrams.getOrPut(it.prevWord) { ConcurrentHashMap() }
-                map[it.nextWord] = it.frequency
-            }
+    suspend fun loadInitialCache() {
+        dao.getTopWords().forEach { cachedUnigrams[it.word] = it.frequency }
+        dao.getTopBigrams().forEach {
+            val map = cachedBigrams.getOrPut(it.prevWord) { ConcurrentHashMap() }
+            map[it.nextWord] = it.frequency
         }
     }
 

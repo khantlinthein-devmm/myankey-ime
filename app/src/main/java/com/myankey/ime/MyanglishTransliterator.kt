@@ -305,6 +305,11 @@ object MyanglishTransliterator {
         InitialRule("khy", listOf("ချ"), true),
         InitialRule("khr", listOf("ခြ"), true),
         InitialRule("khw", listOf("ခွ"), true),
+        InitialRule("kyw", listOf("ကျွ", "ကြွ"), true),
+        InitialRule("pyw", listOf("ပျွ", "ပြွ"), true),
+        InitialRule("myw", listOf("မြွ", "မျွ"), true),
+        InitialRule("chw", listOf("ချွ", "ခြွ"), true),
+        InitialRule("htw", listOf("ထွ"), true),
         InitialRule("phr", listOf("ဖြ"), true),
         InitialRule("phy", listOf("ဖျ"), true),
         InitialRule("phw", listOf("ဖွ"), true),
@@ -321,15 +326,28 @@ object MyanglishTransliterator {
         InitialRule("ny", listOf("ည", "ဉ"), false),
         InitialRule("hs", listOf("ဆ"), false),
         InitialRule("ht", listOf("ထ"), false),
+        InitialRule("hp", listOf("ဖ"), false),
         InitialRule("th", listOf("သ"), false),
         InitialRule("hn", listOf("နှ"), true),
+        InitialRule("hm", listOf("မှ"), true),
+        InitialRule("hl", listOf("လှ"), true),
+        InitialRule("hw", listOf("ဝှ"), true),
         InitialRule("py", listOf("ပျ", "ပြ"), true),
         InitialRule("pr", listOf("ပြ"), true),
+        InitialRule("pw", listOf("ပွ"), true),
         InitialRule("ph", listOf("ဖ"), false),
         InitialRule("my", listOf("မျ", "မြ"), true),
         InitialRule("mr", listOf("မြ"), true),
-        InitialRule("hm", listOf("မှ"), true),
-        InitialRule("hl", listOf("လှ"), true),
+        InitialRule("mw", listOf("မွ"), true),
+        InitialRule("tw", listOf("တွ"), true),
+        InitialRule("dw", listOf("ဒွ"), true),
+        InitialRule("nw", listOf("နွ"), true),
+        InitialRule("bw", listOf("ဗွ", "ဘွ"), true),
+        InitialRule("yw", listOf("ရွ", "ယွ"), true),
+        InitialRule("rw", listOf("ရွ"), true),
+        InitialRule("lw", listOf("လွ"), true),
+        InitialRule("sw", listOf("စွ", "ဆွ"), true),
+        InitialRule("zw", listOf("ဇွ"), true),
         InitialRule("sh", listOf("ရှ"), true),
         InitialRule("k", listOf("က"), false),
         InitialRule("g", listOf("ဂ"), false),
@@ -365,8 +383,15 @@ object MyanglishTransliterator {
             add(pair.first, pair.second, 100 - index * 5)
         }
 
-        parseSyllable(clean).forEachIndexed { index, text ->
+        val singleSyllable = parseSyllable(clean)
+        singleSyllable.forEachIndexed { index, text ->
             add(text, "Phonetic rule", 88 - index * 3)
+        }
+
+        if (singleSyllable.isEmpty() && clean.length >= 3) {
+            parseMultiSyllable(clean).forEachIndexed { index, text ->
+                add(text, "Multi-syllable", 82 - index * 3)
+            }
         }
 
         // Prefix suggestions from dictionary
@@ -381,6 +406,32 @@ object MyanglishTransliterator {
 
         add(raw, "Keep English", 10)
         return results.values.sortedByDescending { it.score }.take(6)
+    }
+
+    private fun parseMultiSyllable(token: String): List<String> {
+        val n = token.length
+        val dp = arrayOfNulls<List<String>>(n + 1)
+        dp[0] = listOf("")
+
+        for (i in 0 until n) {
+            val prefixes = dp[i] ?: continue
+            for (len in 1..minOf(7, n - i)) {
+                val sub = token.substring(i, i + len)
+                if (len == 1 && sub[0] !in "aeiou") continue
+                val syl = parseSyllable(sub)
+                if (syl.isNotEmpty()) {
+                    val combined = mutableListOf<String>()
+                    for (p in prefixes.take(2)) {
+                        for (s in syl.take(2)) {
+                            combined.add(p + s)
+                        }
+                    }
+                    val existing = dp[i + len].orEmpty()
+                    dp[i + len] = (existing + combined).distinct().take(4)
+                }
+            }
+        }
+        return dp[n].orEmpty()
     }
 
     private fun parseSyllable(token: String): List<String> {
@@ -402,7 +453,7 @@ object MyanglishTransliterator {
         }
 
         if (rest.isEmpty()) {
-            return bases.flatMap { listOf(it, "$it်") }
+            return bases.flatMap { listOf(it, "${it}်") }
         }
 
         val out = mutableListOf<String>()
@@ -411,18 +462,31 @@ object MyanglishTransliterator {
             when (rest) {
                 "a", "ar", "ah" -> out.addAll(listOf(c, "$c$aa", "$c${aa}း"))
                 "i", "ee" -> out.addAll(listOf("${c}ိ", "${c}ီ", "${c}ီး"))
-                "u", "oo" -> out.addAll(listOf("${c}ု", "${c}ူ", "${c}ူး"))
-                "e", "ay", "ei" -> out.addAll(listOf("${c}ေ", "${c}ေး", "${c}ယ်"))
+                "u", "oo" -> {
+                    if (c == "အ") {
+                        out.addAll(listOf("ဦ", "ဦး", "ဥ", "${c}ု", "${c}ူ", "${c}ူး"))
+                    } else {
+                        out.addAll(listOf("${c}ု", "${c}ူ", "${c}ူး"))
+                    }
+                }
+                "e", "ay", "ei" -> {
+                    if (c == "အ") {
+                        out.addAll(listOf("အေ", "အေး", "ဧ", "အယ်"))
+                    } else {
+                        out.addAll(listOf("${c}ေ", "${c}ေး", "${c}ယ်"))
+                    }
+                }
                 "ae", "eh" -> out.addAll(listOf("${c}ဲ", "${c}ဲ့", "${c}ယ်"))
-                "o", "oh" -> out.addAll(listOf("${c}ို", "${c}ိုး", "${c}ို့"))
+                "o", "oh", "oe" -> out.addAll(listOf("${c}ို", "${c}ိုး", "${c}ို့"))
                 "aw", "or" -> out.addAll(listOf("${c}ေ$aa", "${c}ေ${aa}်"))
                 "aung" -> out.addAll(listOf("${c}ေ${aa}င်", "${c}ေ${aa}င်း"))
                 "aing" -> out.addAll(listOf("${c}ိုင်", "${c}ိုင်း"))
                 "auk" -> out.add("${c}ေ${aa}က်")
                 "aik" -> out.add("${c}ိုက်")
-                "an", "am" -> out.addAll(listOf("${c}န်", "${c}န်း", "${c}မ်"))
-                "in" -> out.addAll(listOf("${c}င်", "${c}င်း"))
-                "on", "one", "un" -> out.addAll(listOf("${c}ုန်", "${c}ုံး"))
+                "ak", "et" -> out.addAll(listOf("${c}က်", "${c}တ်"))
+                "an", "am" -> out.addAll(listOf("${c}န်", "${c}န်း", "${c}မ်", "${c}မ်း", "${c}ံ"))
+                "in" -> out.addAll(listOf("${c}င်", "${c}င်း", "${c}ိန်", "${c}ဉ်"))
+                "on", "one", "un" -> out.addAll(listOf("${c}ုန်", "${c}ုံး", "${c}ုံ", "${c}ွန်"))
                 "at", "ap" -> out.addAll(listOf("${c}တ်", "${c}ပ်"))
                 "it" -> out.addAll(listOf("${c}စ်", "${c}ိတ်"))
                 "out", "ote" -> out.addAll(listOf("${c}ုတ်", "${c}ုပ်"))

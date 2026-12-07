@@ -1,15 +1,27 @@
 package com.myankey.ime
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
 import android.inputmethodservice.InputMethodService
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
+import android.view.inputmethod.InputMethodManager
+import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.Space
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class KeyboardMode {
     MYANGLISH,
@@ -17,58 +29,215 @@ enum class KeyboardMode {
     ENGLISH
 }
 
+private enum class ShiftState {
+    OFF,
+    SHIFTED,
+    CAPS_LOCK
+}
+
 class BurmeseKeyboardService : InputMethodService() {
 
     private var mode: KeyboardMode = KeyboardMode.MYANGLISH
-    private var isShifted: Boolean = false
+    private var shiftState: ShiftState = ShiftState.OFF
+    private var isSymbolMode: Boolean = false
+    private var symbolPage: Int = 0
+    private var lastShiftTapTime: Long = 0L
+
     private val composingBuffer = StringBuilder()
     private var lastCommittedWord: String = ""
+    private var isPasswordInput: Boolean = false
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var learningRepo: UserLearningRepository
 
+    private val repeatHandler = Handler(Looper.getMainLooper())
+    private var isBackspaceHeld = false
+    private val backspaceRepeatRunnable = object : Runnable {
+        override fun run() {
+            if (!isBackspaceHeld) return
+            handleBackspace()
+            repeatHandler.postDelayed(this, 55L)
+        }
+    }
+
     private lateinit var rootView: View
     private lateinit var candidateContainer: LinearLayout
     private lateinit var modeBadge: TextView
+    private lateinit var btnShift: TextView
+    private lateinit var btnSymbols: TextView
+    private lateinit var btnComma: TextView
+    private lateinit var btnSpace: TextView
+    private lateinit var btnPeriod: TextView
+    private lateinit var btnEnter: TextView
+    private lateinit var btnBackspace: TextView
+    private lateinit var row2LeftSpacer: Space
+    private lateinit var row2RightSpacer: Space
+    private lateinit var keySemi: TextView
+    private lateinit var keyDot: TextView
 
     override fun onCreate() {
         super.onCreate()
         learningRepo = UserLearningRepository(UserLearningDatabase.getInstance(applicationContext))
+        serviceScope.launch {
+            withContext(Dispatchers.IO) {
+                learningRepo.loadInitialCache()
+            }
+            if (::candidateContainer.isInitialized) {
+                updateCandidates()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        repeatHandler.removeCallbacksAndMessages(null)
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     override fun onCreateInputView(): View {
         rootView = layoutInflater.inflate(R.layout.keyboard_view, null)
         candidateContainer = rootView.findViewById(R.id.candidate_container)
         modeBadge = rootView.findViewById(R.id.mode_indicator)
+        btnShift = rootView.findViewById(R.id.btn_shift)
+        btnSymbols = rootView.findViewById(R.id.btn_symbols)
+        btnComma = rootView.findViewById(R.id.btn_comma)
+        btnSpace = rootView.findViewById(R.id.btn_space)
+        btnPeriod = rootView.findViewById(R.id.btn_period)
+        btnEnter = rootView.findViewById(R.id.btn_enter)
+        btnBackspace = rootView.findViewById(R.id.btn_backspace)
+        row2LeftSpacer = rootView.findViewById(R.id.row2_left_spacer)
+        row2RightSpacer = rootView.findViewById(R.id.row2_right_spacer)
+        keySemi = rootView.findViewById(R.id.key_semi)
+        keyDot = rootView.findViewById(R.id.key_dot)
 
-        rootView.findViewById<Button>(R.id.btn_globe).setOnClickListener {
+        modeBadge.setOnClickListener {
             cycleLanguageMode()
         }
-        rootView.findViewById<Button>(R.id.btn_backspace).setOnClickListener {
-            handleBackspace()
+
+        val globeBtn = rootView.findViewById<ImageButton>(R.id.btn_globe)
+        globeBtn.setOnClickListener {
+            cycleLanguageMode()
         }
-        rootView.findViewById<Button>(R.id.btn_space).setOnClickListener {
+        globeBtn.setOnLongClickListener {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showInputMethodPicker()
+            true
+        }
+
+        btnSymbols.setOnClickListener {
+            isSymbolMode = !isSymbolMode
+            symbolPage = 0
+            shiftState = ShiftState.OFF
+            updateModeUi()
+        }
+
+        setupBackspaceRepeater()
+
+        btnSpace.setOnClickListener {
             handleSpace()
         }
-        rootView.findViewById<Button>(R.id.btn_enter).setOnClickListener {
+        btnEnter.setOnClickListener {
             handleEnter()
+        }
+        btnComma.setOnClickListener {
+            onCharacterKey(btnComma.text.toString())
+        }
+        btnPeriod.setOnClickListener {
+            onCharacterKey(btnPeriod.text.toString())
         }
 
         wireLetterKeys()
         updateModeUi()
+        updateEnterKey(currentInputEditorInfo)
         updateCandidates()
         return rootView
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupBackspaceRepeater() {
+        btnBackspace.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    isBackspaceHeld = true
+                    handleBackspace()
+                    repeatHandler.removeCallbacks(backspaceRepeatRunnable)
+                    repeatHandler.postDelayed(backspaceRepeatRunnable, 380L)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    isBackspaceHeld = false
+                    repeatHandler.removeCallbacks(backspaceRepeatRunnable)
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         composingBuffer.clear()
         lastCommittedWord = ""
-        updateCandidates()
+        isPasswordInput = isPasswordType(attribute)
+        if (isPasswordInput && mode == KeyboardMode.MYANGLISH) {
+            mode = KeyboardMode.ENGLISH
+        }
+        if (::candidateContainer.isInitialized) {
+            updateCandidates()
+        }
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        isPasswordInput = isPasswordType(info)
+        isSymbolMode = false
+        symbolPage = 0
+        shiftState = ShiftState.OFF
+        if (isPasswordInput && mode == KeyboardMode.MYANGLISH) {
+            mode = KeyboardMode.ENGLISH
+        }
+        if (::rootView.isInitialized) {
+            updateModeUi()
+            updateEnterKey(info)
+            updateCandidates()
+        }
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (composingBuffer.isNotEmpty() && candidatesStart == -1 && candidatesEnd == -1) {
+            composingBuffer.clear()
+            updateCandidates()
+        }
+    }
+
+    private fun isPasswordType(info: EditorInfo?): Boolean {
+        if (info == null) return false
+        val inputClass = info.inputType and InputType.TYPE_MASK_CLASS
+        val variation = info.inputType and InputType.TYPE_MASK_VARIATION
+        return when (inputClass) {
+            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
     }
 
     private fun cycleLanguageMode() {
         commitComposingIfNeeded()
+        isSymbolMode = false
+        symbolPage = 0
+        shiftState = ShiftState.OFF
         mode = when (mode) {
             KeyboardMode.MYANGLISH -> KeyboardMode.MYANMAR_UNICODE
             KeyboardMode.MYANMAR_UNICODE -> KeyboardMode.ENGLISH
@@ -85,19 +254,115 @@ class BurmeseKeyboardService : InputMethodService() {
             KeyboardMode.MYANMAR_UNICODE -> "MY (UNICODE)"
             KeyboardMode.ENGLISH -> "EN (QWERTY)"
         }
+        btnSymbols.text = when {
+            isSymbolMode && mode == KeyboardMode.MYANMAR_UNICODE -> "ကခ"
+            isSymbolMode -> "ABC"
+            mode == KeyboardMode.MYANMAR_UNICODE -> "၁၂၃"
+            else -> "?123"
+        }
+        btnComma.text = if (mode == KeyboardMode.MYANMAR_UNICODE) "၊" else ","
+        btnPeriod.text = if (mode == KeyboardMode.ENGLISH) "." else "။"
+        btnSpace.text = when (mode) {
+            KeyboardMode.MYANGLISH -> "Myanglish"
+            KeyboardMode.MYANMAR_UNICODE -> "မြန်မာ (Unicode)"
+            KeyboardMode.ENGLISH -> "English"
+        }
+
+        val showTenColumnLetters = isSymbolMode || mode == KeyboardMode.MYANMAR_UNICODE
+        row2LeftSpacer.visibility = if (showTenColumnLetters) View.GONE else View.VISIBLE
+        row2RightSpacer.visibility = if (showTenColumnLetters) View.GONE else View.VISIBLE
+        keySemi.visibility = if (showTenColumnLetters) View.VISIBLE else View.GONE
+        keyDot.visibility = if (showTenColumnLetters) View.VISIBLE else View.GONE
+
+        val edgeWeight = if (showTenColumnLetters) 1.35f else 1.5f
+        (btnShift.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.weight = edgeWeight
+            btnShift.layoutParams = it
+        }
+        (btnBackspace.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.weight = edgeWeight
+            btnBackspace.layoutParams = it
+        }
+
+        updateShiftVisual()
         refreshKeyLabels()
+    }
+
+    private fun updateShiftVisual() {
+        if (isSymbolMode) {
+            btnShift.text = if (symbolPage == 0) "=\\<" else "?123"
+            btnShift.setBackgroundResource(R.drawable.key_bg_modifier)
+            btnShift.setTextColor(Color.parseColor("#1E293B"))
+            btnShift.textSize = 13f
+            return
+        }
+
+        btnShift.textSize = 18f
+        when (shiftState) {
+            ShiftState.OFF -> {
+                btnShift.text = "⇧"
+                btnShift.setBackgroundResource(R.drawable.key_bg_modifier)
+                btnShift.setTextColor(Color.parseColor("#1E293B"))
+            }
+            ShiftState.SHIFTED -> {
+                btnShift.text = "⇧"
+                btnShift.setBackgroundResource(R.drawable.key_bg_action)
+                btnShift.setTextColor(Color.WHITE)
+            }
+            ShiftState.CAPS_LOCK -> {
+                btnShift.text = "⇪"
+                btnShift.setBackgroundResource(R.drawable.key_bg_action)
+                btnShift.setTextColor(Color.WHITE)
+            }
+        }
+    }
+
+    private fun updateEnterKey(info: EditorInfo?) {
+        if (!::btnEnter.isInitialized) return
+        val noActionFlag = info != null && (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+        val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+        if (noActionFlag) {
+            btnEnter.text = "↵"
+            btnEnter.textSize = 19f
+            return
+        }
+        when (action) {
+            EditorInfo.IME_ACTION_SEARCH -> {
+                btnEnter.text = "🔍"
+                btnEnter.textSize = 16f
+            }
+            EditorInfo.IME_ACTION_GO -> {
+                btnEnter.text = "Go"
+                btnEnter.textSize = 14f
+            }
+            EditorInfo.IME_ACTION_SEND -> {
+                btnEnter.text = "Send"
+                btnEnter.textSize = 13f
+            }
+            EditorInfo.IME_ACTION_NEXT -> {
+                btnEnter.text = "Next"
+                btnEnter.textSize = 13f
+            }
+            EditorInfo.IME_ACTION_DONE -> {
+                btnEnter.text = "Done"
+                btnEnter.textSize = 13f
+            }
+            else -> {
+                btnEnter.text = "↵"
+                btnEnter.textSize = 19f
+            }
+        }
     }
 
     fun onCharacterKey(ch: String) {
         val ic = currentInputConnection ?: return
-        if (mode == KeyboardMode.MYANGLISH && ch.length == 1 && ch[0].isLetter()) {
-            composingBuffer.append(ch.lowercase())
+        if (!isSymbolMode && mode == KeyboardMode.MYANGLISH && ch.length == 1 && ch[0].isLetter()) {
+            composingBuffer.append(ch)
             ic.setComposingText(composingBuffer.toString(), 1)
             updateCandidates()
         } else {
             commitComposingIfNeeded()
-            val out = if (isShifted && mode == KeyboardMode.ENGLISH) ch.uppercase() else ch
-            ic.commitText(out, 1)
+            ic.commitText(ch, 1)
         }
     }
 
@@ -106,10 +371,13 @@ class BurmeseKeyboardService : InputMethodService() {
         val out = if (appendSpace) "$word " else word
         ic.commitText(out, 1)
 
+        val cleanWord = word.trim()
         val prev = lastCommittedWord
-        lastCommittedWord = word.trim()
-        serviceScope.launch(Dispatchers.IO) {
-            learningRepo.recordSelection(prev, lastCommittedWord)
+        lastCommittedWord = cleanWord
+        if (!isPasswordInput && cleanWord.isNotEmpty()) {
+            serviceScope.launch(Dispatchers.IO) {
+                learningRepo.recordSelection(prev, cleanWord)
+            }
         }
         composingBuffer.clear()
         updateCandidates()
@@ -136,15 +404,36 @@ class BurmeseKeyboardService : InputMethodService() {
                 ic.setComposingText(composingBuffer.toString(), 1)
             }
             updateCandidates()
+            return
+        }
+
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) {
+            ic.commitText("", 1)
         } else {
-            ic.deleteSurroundingText(1, 0)
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
     }
 
     private fun handleEnter() {
         val ic = currentInputConnection ?: return
         commitComposingIfNeeded()
-        ic.commitText("\n", 1)
+
+        val info = currentInputEditorInfo
+        val noActionFlag = info != null && (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+        val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+        if (!noActionFlag && action in listOf(
+                EditorInfo.IME_ACTION_SEARCH,
+                EditorInfo.IME_ACTION_GO,
+                EditorInfo.IME_ACTION_SEND,
+                EditorInfo.IME_ACTION_NEXT,
+                EditorInfo.IME_ACTION_DONE
+            )
+        ) {
+            ic.performEditorAction(action)
+        } else {
+            ic.commitText("\n", 1)
+        }
         lastCommittedWord = ""
         updateCandidates()
     }
@@ -171,6 +460,7 @@ class BurmeseKeyboardService : InputMethodService() {
     private fun updateCandidates() {
         if (!::candidateContainer.isInitialized) return
         candidateContainer.removeAllViews()
+        if (isPasswordInput) return
 
         if (composingBuffer.isNotEmpty() && mode == KeyboardMode.MYANGLISH) {
             val candidates = getRankedCandidates(composingBuffer.toString())
@@ -197,8 +487,17 @@ class BurmeseKeyboardService : InputMethodService() {
     private fun addSuggestionChip(label: String, onClick: () -> Unit) {
         val chip = TextView(this).apply {
             text = label
-            textSize = 15f
-            setPadding(28, 12, 28, 12)
+            textSize = 14f
+            setTextColor(Color.parseColor("#1E293B"))
+            setBackgroundResource(R.drawable.chip_bg)
+            setPadding(28, 10, 28, 10)
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = 8
+            }
+            layoutParams = params
             setOnClickListener { onClick() }
         }
         candidateContainer.addView(chip)
@@ -208,69 +507,127 @@ class BurmeseKeyboardService : InputMethodService() {
         val viewId: Int,
         val en: String,
         val myNormal: String,
-        val myShift: String
+        val myShift: String,
+        val symPage1: String,
+        val symPage2: String
+    )
+
+    private data class NumberKeyMapping(
+        val viewId: Int,
+        val enDigit: String,
+        val myDigit: String
+    )
+
+    private val numberMappings = listOf(
+        NumberKeyMapping(R.id.key_1, "1", "၁"),
+        NumberKeyMapping(R.id.key_2, "2", "၂"),
+        NumberKeyMapping(R.id.key_3, "3", "၃"),
+        NumberKeyMapping(R.id.key_4, "4", "၄"),
+        NumberKeyMapping(R.id.key_5, "5", "၅"),
+        NumberKeyMapping(R.id.key_6, "6", "၆"),
+        NumberKeyMapping(R.id.key_7, "7", "၇"),
+        NumberKeyMapping(R.id.key_8, "8", "၈"),
+        NumberKeyMapping(R.id.key_9, "9", "၉"),
+        NumberKeyMapping(R.id.key_0, "0", "၀")
     )
 
     private val keyMappings = listOf(
-        KeyMapping(R.id.key_q, "q", "ဆ", "ဈ"),
-        KeyMapping(R.id.key_w, "w", "တ", "ဝ"),
-        KeyMapping(R.id.key_e, "e", "န", "ဣ"),
-        KeyMapping(R.id.key_r, "r", "မ", "၎"),
-        KeyMapping(R.id.key_t, "t", "အ", "ဤ"),
-        KeyMapping(R.id.key_y, "y", "ပ", "၌"),
-        KeyMapping(R.id.key_u, "u", "က", "ဥ"),
-        KeyMapping(R.id.key_i, "i", "င", "၍"),
-        KeyMapping(R.id.key_o, "o", "သ", "ဿ"),
-        KeyMapping(R.id.key_p, "p", "စ", "ဏ"),
-        KeyMapping(R.id.key_a, "a", "ေ", "ဗ"),
-        KeyMapping(R.id.key_s, "s", "ျ", "ှ"),
-        KeyMapping(R.id.key_d, "d", "ိ", "ီ"),
-        KeyMapping(R.id.key_f, "f", "်", "္"),
-        KeyMapping(R.id.key_g, "g", "ါ", "ွ"),
-        KeyMapping(R.id.key_h, "h", "့", "ံ"),
-        KeyMapping(R.id.key_j, "j", "ြ", "ဲ"),
-        KeyMapping(R.id.key_k, "k", "ု", "ဒ"),
-        KeyMapping(R.id.key_l, "l", "ူ", "ဓ"),
-        KeyMapping(R.id.key_semi, ";", "း", "ဂ"),
-        KeyMapping(R.id.key_z, "z", "ဖ", "ဇ"),
-        KeyMapping(R.id.key_x, "x", "ထ", "ဌ"),
-        KeyMapping(R.id.key_c, "c", "ခ", "ဃ"),
-        KeyMapping(R.id.key_v, "v", "လ", "ဠ"),
-        KeyMapping(R.id.key_b, "b", "ဘ", "ဦ"),
-        KeyMapping(R.id.key_n, "n", "ည", "ဉ"),
-        KeyMapping(R.id.key_m, "m", "ာ", "ရ"),
-        KeyMapping(R.id.key_dot, ".", "ယ", "၏")
+        KeyMapping(R.id.key_q, "q", "ဆ", "ဈ", "@", "ဋ"),
+        KeyMapping(R.id.key_w, "w", "တ", "ဝ", "#", "ဍ"),
+        KeyMapping(R.id.key_e, "e", "န", "ဣ", "$", "ဎ"),
+        KeyMapping(R.id.key_r, "r", "မ", "၎", "_", "ဧ"),
+        KeyMapping(R.id.key_t, "t", "အ", "ဤ", "&", "ဩ"),
+        KeyMapping(R.id.key_y, "y", "ပ", "၌", "-", "ဪ"),
+        KeyMapping(R.id.key_u, "u", "က", "ဥ", "+", "၌"),
+        KeyMapping(R.id.key_i, "i", "င", "၍", "(", "၍"),
+        KeyMapping(R.id.key_o, "o", "သ", "ဿ", ")", "၎"),
+        KeyMapping(R.id.key_p, "p", "စ", "ဏ", "/", "ဿ"),
+        KeyMapping(R.id.key_a, "a", "ေ", "ဗ", "*", "€"),
+        KeyMapping(R.id.key_s, "s", "ျ", "ှ", "\"", "£"),
+        KeyMapping(R.id.key_d, "d", "ိ", "ီ", "'", "¥"),
+        KeyMapping(R.id.key_f, "f", "်", "္", ":", "°"),
+        KeyMapping(R.id.key_g, "g", "ါ", "ွ", ";", "•"),
+        KeyMapping(R.id.key_h, "h", "့", "ံ", "!", "|"),
+        KeyMapping(R.id.key_j, "j", "ြ", "ဲ", "?", "÷"),
+        KeyMapping(R.id.key_k, "k", "ု", "ဒ", "~", "×"),
+        KeyMapping(R.id.key_l, "l", "ူ", "ဓ", "\\", "§"),
+        KeyMapping(R.id.key_semi, ";", "း", "ဂ", "=", "¶"),
+        KeyMapping(R.id.key_z, "z", "ဖ", "ဇ", "%", "၏"),
+        KeyMapping(R.id.key_x, "x", "ထ", "ဌ", "^", "၊"),
+        KeyMapping(R.id.key_c, "c", "ခ", "ဃ", "[", "။"),
+        KeyMapping(R.id.key_v, "v", "လ", "ဠ", "]", "ဦ"),
+        KeyMapping(R.id.key_b, "b", "ဘ", "ဦ", "{", "ဥ"),
+        KeyMapping(R.id.key_n, "n", "ည", "ဉ", "}", "ဤ"),
+        KeyMapping(R.id.key_m, "m", "ာ", "ရ", "<", "ဣ"),
+        KeyMapping(R.id.key_dot, ".", "ယ", "၏", ">", "…")
     )
 
     private fun refreshKeyLabels() {
+        val useMyanmarDigits = (isSymbolMode && symbolPage == 1) ||
+            (!isSymbolMode && mode == KeyboardMode.MYANMAR_UNICODE)
+        for (nm in numberMappings) {
+            val tv = rootView.findViewById<TextView>(nm.viewId) ?: continue
+            tv.text = if (useMyanmarDigits) nm.myDigit else nm.enDigit
+        }
+
+        val isShifted = shiftState != ShiftState.OFF
         for (m in keyMappings) {
-            val btn = rootView.findViewById<Button>(m.viewId) ?: continue
-            btn.text = when (mode) {
-                KeyboardMode.MYANMAR_UNICODE -> if (isShifted) m.myShift else m.myNormal
-                KeyboardMode.ENGLISH -> if (isShifted) m.en.uppercase() else m.en
-                KeyboardMode.MYANGLISH -> if (isShifted) m.en.uppercase() else m.en
+            val tv = rootView.findViewById<TextView>(m.viewId) ?: continue
+            tv.text = if (isSymbolMode) {
+                if (symbolPage == 0) m.symPage1 else m.symPage2
+            } else {
+                when (mode) {
+                    KeyboardMode.MYANMAR_UNICODE -> if (isShifted) m.myShift else m.myNormal
+                    KeyboardMode.ENGLISH, KeyboardMode.MYANGLISH -> if (isShifted) m.en.uppercase() else m.en
+                }
             }
         }
     }
 
     private fun wireLetterKeys() {
-        rootView.findViewById<Button>(R.id.btn_shift)?.setOnClickListener {
-            isShifted = !isShifted
+        btnShift.setOnClickListener {
+            if (isSymbolMode) {
+                symbolPage = if (symbolPage == 0) 1 else 0
+                updateShiftVisual()
+                refreshKeyLabels()
+                return@setOnClickListener
+            }
+
+            val now = System.currentTimeMillis()
+            shiftState = when {
+                mode == KeyboardMode.ENGLISH && shiftState == ShiftState.SHIFTED && (now - lastShiftTapTime) < 350L -> {
+                    ShiftState.CAPS_LOCK
+                }
+                shiftState == ShiftState.OFF -> ShiftState.SHIFTED
+                else -> ShiftState.OFF
+            }
+            lastShiftTapTime = now
+            updateShiftVisual()
             refreshKeyLabels()
         }
-        rootView.findViewById<Button>(R.id.btn_period)?.setOnClickListener {
-            onCharacterKey(if (mode == KeyboardMode.ENGLISH) "." else "။")
+
+        for (nm in numberMappings) {
+            rootView.findViewById<TextView>(nm.viewId)?.setOnClickListener { tv ->
+                val label = (tv as TextView).text.toString()
+                onCharacterKey(label)
+            }
         }
+
         for (m in keyMappings) {
-            rootView.findViewById<Button>(m.viewId)?.setOnClickListener {
-                val out = when (mode) {
-                    KeyboardMode.MYANMAR_UNICODE -> if (isShifted) m.myShift else m.myNormal
-                    KeyboardMode.ENGLISH -> if (isShifted) m.en.uppercase() else m.en
-                    KeyboardMode.MYANGLISH -> m.en
+            rootView.findViewById<TextView>(m.viewId)?.setOnClickListener {
+                val isShifted = shiftState != ShiftState.OFF
+                val out = if (isSymbolMode) {
+                    if (symbolPage == 0) m.symPage1 else m.symPage2
+                } else {
+                    when (mode) {
+                        KeyboardMode.MYANMAR_UNICODE -> if (isShifted) m.myShift else m.myNormal
+                        KeyboardMode.ENGLISH, KeyboardMode.MYANGLISH -> if (isShifted) m.en.uppercase() else m.en
+                    }
                 }
                 onCharacterKey(out)
-                if (isShifted) {
-                    isShifted = false
+                if (!isSymbolMode && shiftState == ShiftState.SHIFTED) {
+                    shiftState = ShiftState.OFF
+                    updateShiftVisual()
                     refreshKeyLabels()
                 }
             }
