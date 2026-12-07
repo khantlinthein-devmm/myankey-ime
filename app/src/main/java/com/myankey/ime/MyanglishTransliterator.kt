@@ -295,6 +295,18 @@ object MyanglishTransliterator {
         "aung" to listOf("အောင်" to "Succeed / So that")
     )
 
+    private val mergedDictionary: Map<String, List<Pair<String, String>>> by lazy {
+        val merged = LinkedHashMap<String, List<Pair<String, String>>>(phraseDictionary.size + MyanglishLexicon.extraPhrases.size)
+        for ((k, v) in phraseDictionary) {
+            merged[k] = v
+        }
+        for ((k, v) in MyanglishLexicon.extraPhrases) {
+            val existing = merged[k]
+            merged[k] = if (existing == null) v else (existing + v).distinctBy { it.first }
+        }
+        merged
+    }
+
     private data class InitialRule(
         val roman: String,
         val consonants: List<String>,
@@ -329,9 +341,16 @@ object MyanglishTransliterator {
         InitialRule("hp", listOf("ဖ"), false),
         InitialRule("th", listOf("သ"), false),
         InitialRule("hn", listOf("နှ"), true),
+        InitialRule("nh", listOf("နှ", "န"), true),
         InitialRule("hm", listOf("မှ"), true),
+        InitialRule("mh", listOf("မှ", "မ"), true),
         InitialRule("hl", listOf("လှ"), true),
+        InitialRule("lh", listOf("လှ", "လ"), true),
         InitialRule("hw", listOf("ဝှ"), true),
+        InitialRule("bh", listOf("ဘ"), false),
+        InitialRule("dh", listOf("ဓ", "ဒ"), false),
+        InitialRule("gh", listOf("ဂ"), false),
+        InitialRule("zh", listOf("ဇ"), false),
         InitialRule("py", listOf("ပျ", "ပြ"), true),
         InitialRule("pr", listOf("ပြ"), true),
         InitialRule("pw", listOf("ပွ"), true),
@@ -379,7 +398,8 @@ object MyanglishTransliterator {
             }
         }
 
-        phraseDictionary[clean]?.forEachIndexed { index, pair ->
+        val exactDict = mergedDictionary[clean]
+        exactDict?.forEachIndexed { index, pair ->
             add(pair.first, pair.second, 100 - index * 5)
         }
 
@@ -388,50 +408,133 @@ object MyanglishTransliterator {
             add(text, "Phonetic rule", 88 - index * 3)
         }
 
-        if (singleSyllable.isEmpty() && clean.length >= 3) {
-            parseMultiSyllable(clean).forEachIndexed { index, text ->
-                add(text, "Multi-syllable", 82 - index * 3)
+        if (clean.length >= 3) {
+            parseHybridMultiSyllable(clean).forEachIndexed { index, scoredText ->
+                add(scoredText.first, "Compound", scoredText.second - index * 2)
             }
         }
 
-        // Prefix suggestions from dictionary
+        // Prefix completions from dictionary
         if (clean.length >= 2) {
-            phraseDictionary.entries
+            mergedDictionary.entries
+                .asSequence()
                 .filter { it.key.startsWith(clean) && it.key != clean }
-                .take(3)
+                .sortedBy { it.key.length }
+                .take(4)
                 .forEachIndexed { index, entry ->
-                    add(entry.value.first().first, "Prediction (${entry.key})", 65 - index * 4)
+                    add(entry.value.first().first, "Prediction (${entry.key})", 68 - index * 3)
                 }
         }
 
-        add(raw, "Keep English", 10)
-        return results.values.sortedByDescending { it.score }.take(6)
+        // 1-edit typo tolerance for longer words when no exact dictionary hit exists
+        if (exactDict == null && clean.length >= 4) {
+            mergedDictionary.entries
+                .asSequence()
+                .filter { kotlin.math.abs(it.key.length - clean.length) <= 1 && isOneEditAway(clean, it.key) }
+                .take(2)
+                .forEachIndexed { index, entry ->
+                    add(entry.value.first().first, "Did you mean ${entry.key}?", 86 - index * 4)
+                }
+        }
+
+        val burmeseCandidates = results.values
+            .sortedByDescending { it.score }
+            .take(6)
+            .toMutableList()
+        if (burmeseCandidates.none { it.text == raw }) {
+            burmeseCandidates.add(PhoneticCandidate(raw, "Keep English", 10))
+        }
+        return burmeseCandidates
     }
 
-    private fun parseMultiSyllable(token: String): List<String> {
+    private fun parseHybridMultiSyllable(token: String): List<Pair<String, Int>> {
         val n = token.length
-        val dp = arrayOfNulls<List<String>>(n + 1)
-        dp[0] = listOf("")
+        // Each state stores list of (text, score, chunkCount)
+        val dp = arrayOfNulls<List<Triple<String, Int, Int>>>(n + 1)
+        dp[0] = listOf(Triple("", 0, 0))
 
         for (i in 0 until n) {
             val prefixes = dp[i] ?: continue
-            for (len in 1..minOf(7, n - i)) {
+            val maxLen = minOf(12, n - i)
+            for (len in 1..maxLen) {
+                if (i == 0 && len == n) continue // handled directly by exactDict / singleSyllable
                 val sub = token.substring(i, i + len)
                 if (len == 1 && sub[0] !in "aeiou") continue
-                val syl = parseSyllable(sub)
-                if (syl.isNotEmpty()) {
-                    val combined = mutableListOf<String>()
-                    for (p in prefixes.take(2)) {
-                        for (s in syl.take(2)) {
-                            combined.add(p + s)
+
+                val options = mutableListOf<Pair<String, Int>>()
+                val dictHits = mergedDictionary[sub]
+                if (dictHits != null) {
+                    dictHits.take(2).forEachIndexed { idx, pair ->
+                        options.add(pair.first to (len * len * 2 + 12 - idx * 4))
+                    }
+                }
+                if (len <= 7) {
+                    val sylHits = parseSyllable(sub)
+                    sylHits.take(2).forEachIndexed { idx, s ->
+                        if (options.none { it.first == s }) {
+                            val penalty = if (len <= 2) -10 else 0
+                            options.add(s to (len * len + penalty - idx * 3))
                         }
                     }
-                    val existing = dp[i + len].orEmpty()
-                    dp[i + len] = (existing + combined).distinct().take(4)
+                }
+
+                if (options.isNotEmpty()) {
+                    val merged = mutableListOf<Triple<String, Int, Int>>()
+                    for ((pText, pScore, pCount) in prefixes.take(4)) {
+                        if (pCount >= 4) continue
+                        for ((oText, oScore) in options) {
+                            merged.add(Triple(pText + oText, pScore + oScore - 6, pCount + 1))
+                        }
+                    }
+                    if (merged.isNotEmpty()) {
+                        val existing = dp[i + len].orEmpty()
+                        dp[i + len] = (existing + merged)
+                            .sortedByDescending { it.second }
+                            .distinctBy { it.first }
+                            .take(6)
+                    }
                 }
             }
         }
+
         return dp[n].orEmpty()
+            .filter { it.third >= 2 }
+            .sortedByDescending { it.second }
+            .mapIndexed { idx, item -> item.first to (82 - idx * 3).coerceAtLeast(60) }
+    }
+
+    private fun isOneEditAway(a: String, b: String): Boolean {
+        val la = a.length
+        val lb = b.length
+        if (kotlin.math.abs(la - lb) > 1) return false
+        var i = 0
+        var j = 0
+        var diffs = 0
+        while (i < la && j < lb) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+            } else {
+                diffs++
+                if (diffs > 1) return false
+                // Check adjacent transposition only when lengths are equal
+                if (la == lb && i + 1 < la && j + 1 < lb && a[i] == b[j + 1] && a[i + 1] == b[j]) {
+                    i += 2
+                    j += 2
+                    continue
+                }
+                if (la > lb) {
+                    i++
+                } else if (lb > la) {
+                    j++
+                } else {
+                    i++
+                    j++
+                }
+            }
+        }
+        if (i < la || j < lb) diffs++
+        return diffs <= 1
     }
 
     private fun parseSyllable(token: String): List<String> {
@@ -462,7 +565,7 @@ object MyanglishTransliterator {
             when (rest) {
                 "a", "ar", "ah" -> out.addAll(listOf(c, "$c$aa", "$c${aa}း"))
                 "i", "ee" -> out.addAll(listOf("${c}ိ", "${c}ီ", "${c}ီး"))
-                "u", "oo" -> {
+                "u", "oo", "uu" -> {
                     if (c == "အ") {
                         out.addAll(listOf("ဦ", "ဦး", "ဥ", "${c}ု", "${c}ူ", "${c}ူး"))
                     } else {
@@ -476,20 +579,23 @@ object MyanglishTransliterator {
                         out.addAll(listOf("${c}ေ", "${c}ေး", "${c}ယ်"))
                     }
                 }
+                "al", "el" -> out.add("${c}ယ်")
                 "ae", "eh" -> out.addAll(listOf("${c}ဲ", "${c}ဲ့", "${c}ယ်"))
+                "ai", "ine" -> out.addAll(listOf("${c}ိုင်", "${c}ိုင်း", "${c}ဲ"))
                 "o", "oh", "oe" -> out.addAll(listOf("${c}ို", "${c}ိုး", "${c}ို့"))
-                "aw", "or" -> out.addAll(listOf("${c}ေ$aa", "${c}ေ${aa}်"))
+                "aw", "or", "awl" -> out.addAll(listOf("${c}ေ$aa", "${c}ေ${aa}်", "${c}ေ${aa}့"))
                 "aung" -> out.addAll(listOf("${c}ေ${aa}င်", "${c}ေ${aa}င်း"))
                 "aing" -> out.addAll(listOf("${c}ိုင်", "${c}ိုင်း"))
                 "auk" -> out.add("${c}ေ${aa}က်")
-                "aik" -> out.add("${c}ိုက်")
+                "aik", "ik" -> out.addAll(listOf("${c}ိုက်", "${c}ိတ်"))
                 "ak", "et" -> out.addAll(listOf("${c}က်", "${c}တ်"))
+                "ate", "eik", "aite" -> out.addAll(listOf("${c}ိတ်", "${c}ိပ်"))
                 "an", "am" -> out.addAll(listOf("${c}န်", "${c}န်း", "${c}မ်", "${c}မ်း", "${c}ံ"))
                 "in" -> out.addAll(listOf("${c}င်", "${c}င်း", "${c}ိန်", "${c}ဉ်"))
                 "on", "one", "un" -> out.addAll(listOf("${c}ုန်", "${c}ုံး", "${c}ုံ", "${c}ွန်"))
                 "at", "ap" -> out.addAll(listOf("${c}တ်", "${c}ပ်"))
                 "it" -> out.addAll(listOf("${c}စ်", "${c}ိတ်"))
-                "out", "ote" -> out.addAll(listOf("${c}ုတ်", "${c}ုပ်"))
+                "out", "ote", "oke" -> out.addAll(listOf("${c}ုတ်", "${c}ုပ်"))
             }
         }
         return out.distinct()

@@ -26,13 +26,17 @@ data class LearnedBigramEntity(
     val frequency: Int
 )
 
+@Entity(tableName = "learned_mappings", primaryKeys = ["roman", "myanmar"])
+data class LearnedMappingEntity(
+    val roman: String,
+    val myanmar: String,
+    val frequency: Int
+)
+
 @Dao
 interface UserLearningDao {
     @Query("SELECT * FROM learned_words ORDER BY frequency DESC LIMIT 200")
     suspend fun getTopWords(): List<LearnedWordEntity>
-
-    @Query("SELECT * FROM learned_words WHERE word = :word LIMIT 1")
-    suspend fun getWord(word: String): LearnedWordEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWord(entity: LearnedWordEntity)
@@ -40,16 +44,28 @@ interface UserLearningDao {
     @Query("SELECT * FROM learned_bigrams ORDER BY frequency DESC LIMIT 300")
     suspend fun getTopBigrams(): List<LearnedBigramEntity>
 
-    @Query("SELECT * FROM learned_bigrams WHERE prevWord = :prev AND nextWord = :next LIMIT 1")
-    suspend fun getBigram(prev: String, next: String): LearnedBigramEntity?
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBigram(entity: LearnedBigramEntity)
+
+    @Query("SELECT * FROM learned_mappings ORDER BY frequency DESC LIMIT 400")
+    suspend fun getTopMappings(): List<LearnedMappingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMapping(entity: LearnedMappingEntity)
+
+    @Query("DELETE FROM learned_words")
+    suspend fun clearWords()
+
+    @Query("DELETE FROM learned_bigrams")
+    suspend fun clearBigrams()
+
+    @Query("DELETE FROM learned_mappings")
+    suspend fun clearMappings()
 }
 
 @Database(
-    entities = [LearnedWordEntity::class, LearnedBigramEntity::class],
-    version = 1,
+    entities = [LearnedWordEntity::class, LearnedBigramEntity::class, LearnedMappingEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class UserLearningDatabase : RoomDatabase() {
@@ -64,7 +80,10 @@ abstract class UserLearningDatabase : RoomDatabase() {
                     context.applicationContext,
                     UserLearningDatabase::class.java,
                     "myankey_learning.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
@@ -75,6 +94,7 @@ class UserLearningRepository(db: UserLearningDatabase) {
 
     val cachedUnigrams = ConcurrentHashMap<String, Int>()
     val cachedBigrams = ConcurrentHashMap<String, MutableMap<String, Int>>()
+    val cachedMappings = ConcurrentHashMap<String, MutableMap<String, Int>>()
 
     suspend fun loadInitialCache() {
         dao.getTopWords().forEach { cachedUnigrams[it.word] = it.frequency }
@@ -82,9 +102,13 @@ class UserLearningRepository(db: UserLearningDatabase) {
             val map = cachedBigrams.getOrPut(it.prevWord) { ConcurrentHashMap() }
             map[it.nextWord] = it.frequency
         }
+        dao.getTopMappings().forEach {
+            val map = cachedMappings.getOrPut(it.roman) { ConcurrentHashMap() }
+            map[it.myanmar] = it.frequency
+        }
     }
 
-    suspend fun recordSelection(prevWord: String, chosenWord: String) {
+    suspend fun recordSelection(prevWord: String, chosenWord: String, rawInput: String = "") {
         val cleanChosen = chosenWord.trim()
         if (cleanChosen.isEmpty()) return
 
@@ -99,5 +123,22 @@ class UserLearningRepository(db: UserLearningDatabase) {
             map[cleanChosen] = nextPairCount
             dao.upsertBigram(LearnedBigramEntity(cleanPrev, cleanChosen, nextPairCount))
         }
+
+        val cleanRoman = rawInput.trim().lowercase().replace(Regex("[^a-z]"), "")
+        if (cleanRoman.isNotEmpty() && cleanChosen.any { it in '\u1000'..'\u109F' }) {
+            val map = cachedMappings.getOrPut(cleanRoman) { ConcurrentHashMap() }
+            val nextMapCount = (map[cleanChosen] ?: 0) + 1
+            map[cleanChosen] = nextMapCount
+            dao.upsertMapping(LearnedMappingEntity(cleanRoman, cleanChosen, nextMapCount))
+        }
+    }
+
+    suspend fun clearAll() {
+        cachedUnigrams.clear()
+        cachedBigrams.clear()
+        cachedMappings.clear()
+        dao.clearWords()
+        dao.clearBigrams()
+        dao.clearMappings()
     }
 }

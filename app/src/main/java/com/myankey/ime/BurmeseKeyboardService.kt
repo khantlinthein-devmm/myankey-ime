@@ -2,11 +2,13 @@ package com.myankey.ime
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -37,6 +39,13 @@ private enum class ShiftState {
 
 class BurmeseKeyboardService : InputMethodService() {
 
+    companion object {
+        const val PREFS_NAME = "myankey_prefs"
+        const val PREF_HAPTIC = "pref_haptic"
+        const val PREF_NUMBER_ROW = "pref_number_row"
+        const val PREF_SPACE_AFTER_CHIP = "pref_space_after_chip"
+    }
+
     private var mode: KeyboardMode = KeyboardMode.MYANGLISH
     private var shiftState: ShiftState = ShiftState.OFF
     private var isSymbolMode: Boolean = false
@@ -45,7 +54,15 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private val composingBuffer = StringBuilder()
     private var lastCommittedWord: String = ""
+    private var lastUndoRaw: String = ""
+    private var lastUndoCommittedText: String = ""
     private var isPasswordInput: Boolean = false
+
+    private var hapticEnabled: Boolean = true
+    private var numberRowEnabled: Boolean = true
+    private var spaceAfterChipEnabled: Boolean = false
+
+    private lateinit var prefs: SharedPreferences
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var learningRepo: UserLearningRepository
@@ -55,12 +72,13 @@ class BurmeseKeyboardService : InputMethodService() {
     private val backspaceRepeatRunnable = object : Runnable {
         override fun run() {
             if (!isBackspaceHeld) return
-            handleBackspace()
+            handleBackspace(fromRepeat = true)
             repeatHandler.postDelayed(this, 55L)
         }
     }
 
     private lateinit var rootView: View
+    private lateinit var rowNumbers: LinearLayout
     private lateinit var candidateContainer: LinearLayout
     private lateinit var modeBadge: TextView
     private lateinit var btnShift: TextView
@@ -77,6 +95,8 @@ class BurmeseKeyboardService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        loadPreferences()
         learningRepo = UserLearningRepository(UserLearningDatabase.getInstance(applicationContext))
         serviceScope.launch {
             withContext(Dispatchers.IO) {
@@ -94,8 +114,21 @@ class BurmeseKeyboardService : InputMethodService() {
         super.onDestroy()
     }
 
+    private fun loadPreferences() {
+        hapticEnabled = prefs.getBoolean(PREF_HAPTIC, true)
+        numberRowEnabled = prefs.getBoolean(PREF_NUMBER_ROW, true)
+        spaceAfterChipEnabled = prefs.getBoolean(PREF_SPACE_AFTER_CHIP, false)
+    }
+
+    private fun performKeyHaptic(view: View) {
+        if (hapticEnabled) {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
+    }
+
     override fun onCreateInputView(): View {
         rootView = layoutInflater.inflate(R.layout.keyboard_view, null)
+        rowNumbers = rootView.findViewById(R.id.row_numbers)
         candidateContainer = rootView.findViewById(R.id.candidate_container)
         modeBadge = rootView.findViewById(R.id.mode_indicator)
         btnShift = rootView.findViewById(R.id.btn_shift)
@@ -111,20 +144,24 @@ class BurmeseKeyboardService : InputMethodService() {
         keyDot = rootView.findViewById(R.id.key_dot)
 
         modeBadge.setOnClickListener {
+            performKeyHaptic(it)
             cycleLanguageMode()
         }
 
         val globeBtn = rootView.findViewById<ImageButton>(R.id.btn_globe)
         globeBtn.setOnClickListener {
+            performKeyHaptic(it)
             cycleLanguageMode()
         }
         globeBtn.setOnLongClickListener {
+            performKeyHaptic(it)
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.showInputMethodPicker()
             true
         }
 
         btnSymbols.setOnClickListener {
+            performKeyHaptic(it)
             isSymbolMode = !isSymbolMode
             symbolPage = 0
             shiftState = ShiftState.OFF
@@ -134,15 +171,19 @@ class BurmeseKeyboardService : InputMethodService() {
         setupBackspaceRepeater()
 
         btnSpace.setOnClickListener {
+            performKeyHaptic(it)
             handleSpace()
         }
         btnEnter.setOnClickListener {
+            performKeyHaptic(it)
             handleEnter()
         }
         btnComma.setOnClickListener {
+            performKeyHaptic(it)
             onCharacterKey(btnComma.text.toString())
         }
         btnPeriod.setOnClickListener {
+            performKeyHaptic(it)
             onCharacterKey(btnPeriod.text.toString())
         }
 
@@ -159,8 +200,9 @@ class BurmeseKeyboardService : InputMethodService() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
+                    performKeyHaptic(v)
                     isBackspaceHeld = true
-                    handleBackspace()
+                    handleBackspace(fromRepeat = false)
                     repeatHandler.removeCallbacks(backspaceRepeatRunnable)
                     repeatHandler.postDelayed(backspaceRepeatRunnable, 380L)
                     true
@@ -180,6 +222,7 @@ class BurmeseKeyboardService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         composingBuffer.clear()
         lastCommittedWord = ""
+        clearUndoState()
         isPasswordInput = isPasswordType(attribute)
         if (isPasswordInput && mode == KeyboardMode.MYANGLISH) {
             mode = KeyboardMode.ENGLISH
@@ -191,10 +234,12 @@ class BurmeseKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        loadPreferences()
         isPasswordInput = isPasswordType(info)
         isSymbolMode = false
         symbolPage = 0
         shiftState = ShiftState.OFF
+        clearUndoState()
         if (isPasswordInput && mode == KeyboardMode.MYANGLISH) {
             mode = KeyboardMode.ENGLISH
         }
@@ -220,6 +265,11 @@ class BurmeseKeyboardService : InputMethodService() {
         }
     }
 
+    private fun clearUndoState() {
+        lastUndoRaw = ""
+        lastUndoCommittedText = ""
+    }
+
     private fun isPasswordType(info: EditorInfo?): Boolean {
         if (info == null) return false
         val inputClass = info.inputType and InputType.TYPE_MASK_CLASS
@@ -235,6 +285,7 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun cycleLanguageMode() {
         commitComposingIfNeeded()
+        clearUndoState()
         isSymbolMode = false
         symbolPage = 0
         shiftState = ShiftState.OFF
@@ -249,6 +300,8 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun updateModeUi() {
         if (!::modeBadge.isInitialized) return
+        rowNumbers.visibility = if (numberRowEnabled || isSymbolMode) View.VISIBLE else View.GONE
+
         modeBadge.text = when (mode) {
             KeyboardMode.MYANGLISH -> "MYANGLISH"
             KeyboardMode.MYANMAR_UNICODE -> "MY (UNICODE)"
@@ -356,6 +409,7 @@ class BurmeseKeyboardService : InputMethodService() {
 
     fun onCharacterKey(ch: String) {
         val ic = currentInputConnection ?: return
+        clearUndoState()
         if (!isSymbolMode && mode == KeyboardMode.MYANGLISH && ch.length == 1 && ch[0].isLetter()) {
             composingBuffer.append(ch)
             ic.setComposingText(composingBuffer.toString(), 1)
@@ -366,17 +420,29 @@ class BurmeseKeyboardService : InputMethodService() {
         }
     }
 
-    private fun commitWordWithLearning(word: String, appendSpace: Boolean) {
+    private fun commitWordWithLearning(
+        word: String,
+        appendSpace: Boolean,
+        rawInput: String = "",
+        allowUndo: Boolean = false
+    ) {
         val ic = currentInputConnection ?: return
         val out = if (appendSpace) "$word " else word
         ic.commitText(out, 1)
+
+        if (allowUndo && rawInput.isNotEmpty() && word != rawInput) {
+            lastUndoRaw = rawInput
+            lastUndoCommittedText = out
+        } else {
+            clearUndoState()
+        }
 
         val cleanWord = word.trim()
         val prev = lastCommittedWord
         lastCommittedWord = cleanWord
         if (!isPasswordInput && cleanWord.isNotEmpty()) {
             serviceScope.launch(Dispatchers.IO) {
-                learningRepo.recordSelection(prev, cleanWord)
+                learningRepo.recordSelection(prev, cleanWord, rawInput)
             }
         }
         composingBuffer.clear()
@@ -386,15 +452,17 @@ class BurmeseKeyboardService : InputMethodService() {
     private fun handleSpace() {
         val ic = currentInputConnection ?: return
         if (mode == KeyboardMode.MYANGLISH && composingBuffer.isNotEmpty()) {
-            val ranked = getRankedCandidates(composingBuffer.toString())
-            val top = ranked.firstOrNull()?.text ?: composingBuffer.toString()
-            commitWordWithLearning(top, appendSpace = true)
+            val raw = composingBuffer.toString()
+            val ranked = getRankedCandidates(raw)
+            val top = ranked.firstOrNull()?.text ?: raw
+            commitWordWithLearning(top, appendSpace = true, rawInput = raw, allowUndo = true)
         } else {
+            clearUndoState()
             ic.commitText(" ", 1)
         }
     }
 
-    private fun handleBackspace() {
+    private fun handleBackspace(fromRepeat: Boolean = false) {
         val ic = currentInputConnection ?: return
         if (composingBuffer.isNotEmpty()) {
             composingBuffer.deleteCharAt(composingBuffer.length - 1)
@@ -407,6 +475,20 @@ class BurmeseKeyboardService : InputMethodService() {
             return
         }
 
+        if (!fromRepeat && lastUndoRaw.isNotEmpty() && lastUndoCommittedText.isNotEmpty()) {
+            val before = ic.getTextBeforeCursor(lastUndoCommittedText.length, 0)?.toString()
+            if (before == lastUndoCommittedText) {
+                ic.deleteSurroundingText(lastUndoCommittedText.length, 0)
+                composingBuffer.clear()
+                composingBuffer.append(lastUndoRaw)
+                ic.setComposingText(lastUndoRaw, 1)
+                clearUndoState()
+                updateCandidates()
+                return
+            }
+        }
+        clearUndoState()
+
         val selected = ic.getSelectedText(0)
         if (!selected.isNullOrEmpty()) {
             ic.commitText("", 1)
@@ -418,6 +500,7 @@ class BurmeseKeyboardService : InputMethodService() {
     private fun handleEnter() {
         val ic = currentInputConnection ?: return
         commitComposingIfNeeded()
+        clearUndoState()
 
         val info = currentInputEditorInfo
         val noActionFlag = info != null && (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
@@ -440,21 +523,53 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun commitComposingIfNeeded() {
         if (composingBuffer.isNotEmpty()) {
-            val ranked = getRankedCandidates(composingBuffer.toString())
-            val top = ranked.firstOrNull()?.text ?: composingBuffer.toString()
-            commitWordWithLearning(top, appendSpace = false)
+            val raw = composingBuffer.toString()
+            val ranked = getRankedCandidates(raw)
+            val top = ranked.firstOrNull()?.text ?: raw
+            commitWordWithLearning(top, appendSpace = false, rawInput = raw, allowUndo = false)
         }
     }
 
     private fun getRankedCandidates(raw: String): List<PhoneticCandidate> {
         val base = MyanglishTransliterator.transliterate(raw)
+        val cleanRoman = raw.trim().lowercase().replace(Regex("[^a-z]"), "")
         val unigramCounts = learningRepo.cachedUnigrams
         val bigramCounts = learningRepo.cachedBigrams[lastCommittedWord].orEmpty()
-        return base.map { cand ->
+        val mappingCounts = learningRepo.cachedMappings[cleanRoman].orEmpty()
+
+        val merged = LinkedHashMap<String, PhoneticCandidate>()
+        for (cand in base) {
             val uBoost = (unigramCounts[cand.text] ?: 0) * 3
             val bBoost = (bigramCounts[cand.text] ?: 0) * 5
-            cand.copy(score = cand.score + uBoost.coerceAtMost(24) + bBoost.coerceAtMost(20))
-        }.sortedByDescending { it.score }
+            val mBoost = (mappingCounts[cand.text] ?: 0) * 20
+            val totalScore = cand.score +
+                uBoost.coerceAtMost(24) +
+                bBoost.coerceAtMost(20) +
+                mBoost.coerceAtMost(60)
+            merged[cand.text] = cand.copy(score = totalScore)
+        }
+
+        // Inject previously learned personal mapping if not already in base candidates
+        for ((myText, count) in mappingCounts) {
+            if (!merged.containsKey(myText)) {
+                merged[myText] = PhoneticCandidate(
+                    text = myText,
+                    note = "Learned",
+                    score = 92 + (count * 20).coerceAtMost(60)
+                )
+            }
+        }
+
+        val keepEnglish = merged.values.firstOrNull { it.note == "Keep English" }
+        val ranked = merged.values
+            .filter { it.note != "Keep English" }
+            .sortedByDescending { it.score }
+            .take(6)
+            .toMutableList()
+        if (keepEnglish != null) {
+            ranked.add(keepEnglish)
+        }
+        return ranked
     }
 
     private fun updateCandidates() {
@@ -463,10 +578,22 @@ class BurmeseKeyboardService : InputMethodService() {
         if (isPasswordInput) return
 
         if (composingBuffer.isNotEmpty() && mode == KeyboardMode.MYANGLISH) {
-            val candidates = getRankedCandidates(composingBuffer.toString())
+            val raw = composingBuffer.toString()
+            val candidates = getRankedCandidates(raw)
             for (candidate in candidates) {
-                addSuggestionChip(candidate.text) {
-                    commitWordWithLearning(candidate.text, appendSpace = true)
+                val displayLabel = if (candidate.note == "Keep English") {
+                    "EN: ${candidate.text}"
+                } else {
+                    candidate.text
+                }
+                addSuggestionChip(displayLabel) {
+                    val appendSpace = spaceAfterChipEnabled || candidate.note == "Keep English"
+                    commitWordWithLearning(
+                        word = candidate.text,
+                        appendSpace = appendSpace,
+                        rawInput = raw,
+                        allowUndo = true
+                    )
                 }
             }
         } else {
@@ -478,7 +605,8 @@ class BurmeseKeyboardService : InputMethodService() {
             )
             for (word in nextWords) {
                 addSuggestionChip(word) {
-                    commitWordWithLearning(word, appendSpace = true)
+                    val appendSpace = spaceAfterChipEnabled || mode == KeyboardMode.ENGLISH
+                    commitWordWithLearning(word, appendSpace = appendSpace)
                 }
             }
         }
@@ -498,7 +626,10 @@ class BurmeseKeyboardService : InputMethodService() {
                 marginEnd = 8
             }
             layoutParams = params
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                performKeyHaptic(it)
+                onClick()
+            }
         }
         candidateContainer.addView(chip)
     }
@@ -586,6 +717,7 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun wireLetterKeys() {
         btnShift.setOnClickListener {
+            performKeyHaptic(it)
             if (isSymbolMode) {
                 symbolPage = if (symbolPage == 0) 1 else 0
                 updateShiftVisual()
@@ -608,13 +740,15 @@ class BurmeseKeyboardService : InputMethodService() {
 
         for (nm in numberMappings) {
             rootView.findViewById<TextView>(nm.viewId)?.setOnClickListener { tv ->
+                performKeyHaptic(tv)
                 val label = (tv as TextView).text.toString()
                 onCharacterKey(label)
             }
         }
 
         for (m in keyMappings) {
-            rootView.findViewById<TextView>(m.viewId)?.setOnClickListener {
+            rootView.findViewById<TextView>(m.viewId)?.setOnClickListener { tv ->
+                performKeyHaptic(tv)
                 val isShifted = shiftState != ShiftState.OFF
                 val out = if (isSymbolMode) {
                     if (symbolPage == 0) m.symPage1 else m.symPage2

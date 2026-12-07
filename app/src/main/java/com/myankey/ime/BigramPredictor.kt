@@ -25,6 +25,19 @@ object BigramPredictor {
         "see" to listOf("you", "soon", "tomorrow")
     )
 
+    private val allBurmeseBigrams: Map<String, List<String>> by lazy {
+        val merged = LinkedHashMap<String, List<String>>(burmeseBigrams)
+        for ((k, v) in MyanglishLexicon.extraBigrams) {
+            val existing = merged[k]
+            merged[k] = if (existing == null) v else (existing + v).distinct()
+        }
+        merged
+    }
+
+    private fun isBurmeseWord(word: String): Boolean {
+        return word.any { it in '\u1000'..'\u109F' }
+    }
+
     fun predictNext(
         prevWord: String,
         mode: KeyboardMode,
@@ -36,23 +49,31 @@ object BigramPredictor {
 
         if (mode == KeyboardMode.ENGLISH) {
             learnedBigrams[cleanPrev]?.entries
+                ?.filter { !isBurmeseWord(it.key) }
                 ?.sortedByDescending { it.value }
                 ?.take(3)
                 ?.forEach { out.add(it.key) }
             englishBigrams[cleanPrev.lowercase()]?.forEach { out.add(it) }
+            learnedUnigrams.entries
+                .filter { !isBurmeseWord(it.key) }
+                .sortedByDescending { it.value }
+                .take(2)
+                .forEach { out.add(it.key) }
             listOf("Hello", "Thank you", "Yangon", "Myanmar").forEach { out.add(it) }
             return out.take(6)
         }
 
         if (cleanPrev.isNotEmpty()) {
             learnedBigrams[cleanPrev]?.entries
+                ?.filter { isBurmeseWord(it.key) }
                 ?.sortedByDescending { it.value }
                 ?.take(4)
                 ?.forEach { out.add(it.key) }
-            burmeseBigrams[cleanPrev]?.forEach { out.add(it) }
+            allBurmeseBigrams[cleanPrev]?.forEach { out.add(it) }
         }
 
         learnedUnigrams.entries
+            .filter { isBurmeseWord(it.key) }
             .sortedByDescending { it.value }
             .take(3)
             .forEach { out.add(it.key) }
