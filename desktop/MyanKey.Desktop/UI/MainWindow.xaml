@@ -9,7 +9,7 @@
         MinHeight="600"
         Background="#EDF3FA"
         WindowStartupLocation="CenterScreen">
-    <ScrollView VerticalScrollBarVisibility="Auto">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="22">
             <!-- Header -->
             <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
@@ -102,5 +102,5 @@
                 </StackPanel>
             </Border>
         </StackPanel>
-    </ScrollView>
+    </ScrollViewer>
 </Window>

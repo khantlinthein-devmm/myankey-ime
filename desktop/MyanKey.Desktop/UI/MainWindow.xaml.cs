@@ -119,7 +119,7 @@ public partial class MainWindow : Window
                 Content = "Delete",
                 Padding = new Thickness(8, 2, 8, 2),
                 FontSize = 11.5,
-                Background = Brushes.Transparent,
+                Background = System.Windows.Media.Brushes.Transparent,
                 Foreground = new SolidColorBrush(MediaColor.FromRgb(0xDC, 0x26, 0x26)),
                 BorderThickness = new Thickness(0)
             };
