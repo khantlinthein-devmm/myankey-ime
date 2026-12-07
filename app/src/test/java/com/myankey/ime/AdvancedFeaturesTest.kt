@@ -33,4 +33,26 @@ class AdvancedFeaturesTest {
         assertTrue(EmojiData.suggestForText("ကျေးဇူး").contains("🙏"))
         assertTrue(EmojiData.suggestForText("hello").contains("👋"))
     }
+
+    @Test
+    fun burmeseUnicodeHelperReordersVisualOrder() {
+        // User typed ေ (\u1031) first, then က (\u1000) -> should reorder to ကေ (\u1000\u1031)
+        val res = BurmeseUnicodeHelper.computeSmartInsert("\u1031", "\u1000")
+        assertEquals(1, res.deleteBeforeCount)
+        assertEquals("ကေ", res.insertText)
+
+        // User typed ေ\u103C then ပ -> should reorder to ပြေ
+        val resMedial = BurmeseUnicodeHelper.computeSmartInsert("\u1031\u103C", "ပ")
+        assertEquals(2, resMedial.deleteBeforeCount)
+        assertEquals("ပြေ", resMedial.insertText)
+    }
+
+    @Test
+    fun swipeDecoderMatchesEnglishAndMyanglish() {
+        val en = SwipeDecoder.decode("helo".toList(), KeyboardMode.ENGLISH)
+        assertTrue("Expected hello in $en", en.contains("hello"))
+
+        val my = SwipeDecoder.decode("mingalaba".toList(), KeyboardMode.MYANGLISH)
+        assertTrue("Expected မင်္ဂလာပါ in $my", my.contains("မင်္ဂလာပါ"))
+    }
 }

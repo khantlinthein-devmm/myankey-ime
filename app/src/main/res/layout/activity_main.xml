@@ -2,7 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F5F7FA">
+    android:background="#EDF3FA">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -17,8 +17,8 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="52dp"
-                android:layout_height="52dp"
+                android:layout_width="54dp"
+                android:layout_height="54dp"
                 android:layout_marginEnd="12dp"
                 android:contentDescription="MyanKey Logo"
                 android:src="@drawable/ic_myankey_logo" />
@@ -33,7 +33,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="MyanKey"
-                    android:textColor="#0F766E"
+                    android:textColor="#0B1F3A"
                     android:textSize="26sp"
                     android:textStyle="bold" />
 
@@ -42,8 +42,9 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
                     android:text="Myanglish · မြန်မာ (Unicode) · English"
-                    android:textColor="#475569"
-                    android:textSize="13sp" />
+                    android:textColor="#0066FF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 
@@ -61,7 +62,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Keyboard status"
-                android:textColor="#1E293B"
+                android:textColor="#0B1F3A"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -70,7 +71,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:backgroundTint="#0F766E"
+                android:backgroundTint="#0066FF"
                 android:text="1. Enable MyanKey in Settings"
                 android:textAllCaps="false" />
 
@@ -84,7 +85,7 @@
                 android:textAllCaps="false" />
         </LinearLayout>
 
-        <!-- Preferences & Appearance Card -->
+        <!-- Appearance & Wallpaper Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -96,17 +97,17 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Keyboard Appearance &amp; Behavior"
-                android:textColor="#1E293B"
+                android:text="Theme, Wallpaper &amp; Layout"
+                android:textColor="#0B1F3A"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="Theme"
-                android:textColor="#475569"
+                android:layout_marginTop="10dp"
+                android:text="Theme (Logo Blue &amp; Navy)"
+                android:textColor="#4B668C"
                 android:textSize="13sp" />
 
             <RadioGroup
@@ -115,19 +116,44 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:orientation="horizontal">
-                <RadioButton android:id="@+id/rb_theme_auto" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Auto" android:textSize="12sp" />
-                <RadioButton android:id="@+id/rb_theme_light" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Light" android:textSize="12sp" />
-                <RadioButton android:id="@+id/rb_theme_dark" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Dark" android:textSize="12sp" />
-                <RadioButton android:id="@+id/rb_theme_amoled" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="AMOLED" android:textSize="12sp" />
-                <RadioButton android:id="@+id/rb_theme_teal" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Teal" android:textSize="12sp" />
+                <RadioButton android:id="@+id/rb_theme_auto" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Auto" android:textSize="11.5sp" />
+                <RadioButton android:id="@+id/rb_theme_light" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Light" android:textSize="11.5sp" />
+                <RadioButton android:id="@+id/rb_theme_dark" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Dark" android:textSize="11.5sp" />
+                <RadioButton android:id="@+id/rb_theme_amoled" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="AMOLED" android:textSize="11.5sp" />
+                <RadioButton android:id="@+id/rb_theme_blue" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Blue" android:textSize="11.5sp" />
             </RadioGroup>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_pick_wallpaper"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Custom Wallpaper"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btn_clear_wallpaper"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="Remove"
+                    android:textAllCaps="false" />
+            </LinearLayout>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:text="Keyboard Height"
-                android:textColor="#475569"
+                android:textColor="#4B668C"
                 android:textSize="13sp" />
 
             <RadioGroup
@@ -146,7 +172,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:text="One-Handed Mode"
-                android:textColor="#475569"
+                android:textColor="#4B668C"
                 android:textSize="13sp" />
 
             <RadioGroup
@@ -159,38 +185,88 @@
                 <RadioButton android:id="@+id/rb_hand_left" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Left" android:textSize="12sp" />
                 <RadioButton android:id="@+id/rb_hand_right" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Right" android:textSize="12sp" />
             </RadioGroup>
+        </LinearLayout>
+
+        <!-- Typing & Sound Preferences Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/chip_bg"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Typing &amp; Feedback"
+                android:textColor="#0B1F3A"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switch_swipe"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Glide / Swipe typing"
+                android:textColor="#0B1F3A" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switch_auto_cap"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Auto-capitalization (English)"
+                android:textColor="#0B1F3A" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switch_double_space"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Double-space inserts period (English)"
+                android:textColor="#0B1F3A" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switch_haptic"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="2dp"
                 android:text="Vibrate on keypress"
-                android:textColor="#334155" />
+                android:textColor="#0B1F3A" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switch_sound"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Sound on keypress"
+                android:textColor="#0B1F3A" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switch_popup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="2dp"
                 android:text="Show key press popup preview"
-                android:textColor="#334155" />
+                android:textColor="#0B1F3A" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switch_number_row"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="2dp"
                 android:text="Show number row"
-                android:textColor="#334155" />
+                android:textColor="#0B1F3A" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switch_space_chip"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="2dp"
                 android:text="Add space after tapping Burmese suggestion"
-                android:textColor="#334155" />
+                android:textColor="#0B1F3A" />
         </LinearLayout>
 
         <!-- Personal Dictionary Shortcuts Card -->
@@ -206,7 +282,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Personal Shortcuts (e.g. kpay → 09...)"
-                android:textColor="#1E293B"
+                android:textColor="#0B1F3A"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -254,7 +330,7 @@
                 android:orientation="vertical" />
         </LinearLayout>
 
-        <!-- Test Typing Card -->
+        <!-- Backup & Test Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -266,22 +342,59 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Try Typing Here"
-                android:textColor="#1E293B"
+                android:text="Backup, Restore &amp; Test Typing"
+                android:textColor="#0B1F3A"
                 android:textSize="15sp"
                 android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_export_backup"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Export JSON"
+                    android:textAllCaps="false" />
+
+                <Button
+                    android:id="@+id/btn_import_backup"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="Restore JSON"
+                    android:textAllCaps="false" />
+            </LinearLayout>
 
             <EditText
                 android:id="@+id/edit_test"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:gravity="top|start"
-                android:hint="Tap here (e.g. mingalaba, kaungtalnaw, slide spacebar...)"
+                android:hint="Tap here (try typing or swiping: mingalaba, kaungtalnaw...)"
                 android:inputType="textMultiLine"
                 android:minLines="3"
-                android:textColor="#1E293B"
+                android:textColor="#0B1F3A"
                 android:textSize="15sp" />
+
+            <EditText
+                android:id="@+id/edit_test_number"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:hint="Tap to test 4x3 Numpad"
+                android:inputType="number"
+                android:singleLine="true"
+                android:textColor="#0B1F3A"
+                android:textSize="14sp" />
 
             <Button
                 android:id="@+id/btn_clear_learned"

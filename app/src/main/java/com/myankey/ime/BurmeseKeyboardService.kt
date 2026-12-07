@@ -6,9 +6,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.graphics.Color
+import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -35,6 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 
 enum class KeyboardMode {
@@ -51,6 +53,8 @@ private enum class ShiftState {
 
 private enum class ActivePanel {
     KEYS,
+    NUMPAD,
+    EDIT,
     EMOJI,
     CLIPBOARD
 }
@@ -60,12 +64,18 @@ class BurmeseKeyboardService : InputMethodService() {
     companion object {
         const val PREFS_NAME = "myankey_prefs"
         const val PREF_HAPTIC = "pref_haptic"
+        const val PREF_SOUND = "pref_sound"
         const val PREF_NUMBER_ROW = "pref_number_row"
         const val PREF_SPACE_AFTER_CHIP = "pref_space_after_chip"
         const val PREF_KEY_POPUP = "pref_key_popup"
+        const val PREF_AUTO_CAP = "pref_auto_cap"
+        const val PREF_DOUBLE_SPACE_PERIOD = "pref_double_space_period"
+        const val PREF_SWIPE_TYPING = "pref_swipe_typing"
+        const val PREF_USE_WALLPAPER = "pref_use_wallpaper"
         const val PREF_THEME = "pref_theme"
         const val PREF_HEIGHT = "pref_height"
         const val PREF_ONE_HANDED = "pref_one_handed"
+        const val WALLPAPER_FILENAME = "keyboard_wallpaper.jpg"
         private const val PREF_RECENT_EMOJIS = "pref_recent_emojis"
     }
 
@@ -76,17 +86,26 @@ class BurmeseKeyboardService : InputMethodService() {
     private var activePanel: ActivePanel = ActivePanel.KEYS
     private var selectedEmojiTab: Int = 1 // 0 = recent, 1..5 = categories
     private var lastShiftTapTime: Long = 0L
+    private var lastSpaceTapTime: Long = 0L
+    private var isEditSelecting: Boolean = false
 
     private val composingBuffer = StringBuilder()
     private var lastCommittedWord: String = ""
     private var lastUndoRaw: String = ""
     private var lastUndoCommittedText: String = ""
+    private var lastSwipeAlternatives: List<String> = emptyList()
+    private var lastSwipeCommittedLen: Int = 0
     private var isPasswordInput: Boolean = false
 
     private var hapticEnabled: Boolean = true
+    private var soundEnabled: Boolean = false
     private var numberRowEnabled: Boolean = true
     private var spaceAfterChipEnabled: Boolean = false
     private var keyPopupEnabled: Boolean = true
+    private var autoCapEnabled: Boolean = true
+    private var doubleSpacePeriodEnabled: Boolean = true
+    private var swipeTypingEnabled: Boolean = true
+    private var useWallpaper: Boolean = false
     private var themeKey: String = "auto"
     private var heightKey: String = "normal"
     private var oneHandedMode: String = "off"
@@ -95,6 +114,7 @@ class BurmeseKeyboardService : InputMethodService() {
     private lateinit var prefs: SharedPreferences
     private lateinit var clipboardStore: ClipboardStore
     private var clipboardManager: ClipboardManager? = null
+    private var audioManager: AudioManager? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var learningRepo: UserLearningRepository
@@ -132,6 +152,7 @@ class BurmeseKeyboardService : InputMethodService() {
     private var popupHint: TextView? = null
 
     private lateinit var rootView: View
+    private lateinit var wallpaperBg: ImageView
     private lateinit var rootBg: LinearLayout
     private lateinit var railLeft: LinearLayout
     private lateinit var railRight: LinearLayout
@@ -139,7 +160,10 @@ class BurmeseKeyboardService : InputMethodService() {
     private lateinit var btnSwitchToLeft: ImageButton
     private lateinit var btnExpandFromRight: ImageButton
     private lateinit var btnSwitchToRight: ImageButton
+    private lateinit var swipeContainer: SwipeKeyboardContainer
     private lateinit var keysContainer: LinearLayout
+    private lateinit var numpadPanel: LinearLayout
+    private lateinit var editPanel: LinearLayout
     private lateinit var emojiPanel: LinearLayout
     private lateinit var emojiTabs: LinearLayout
     private lateinit var emojiGrid: LinearLayout
@@ -159,6 +183,7 @@ class BurmeseKeyboardService : InputMethodService() {
     private lateinit var toolbarActions: LinearLayout
     private lateinit var btnEmojiPanel: ImageButton
     private lateinit var btnClipboardPanel: ImageButton
+    private lateinit var btnEditPanel: ImageButton
     private lateinit var btnVoiceInput: ImageButton
     private lateinit var btnOneHanded: ImageButton
 
@@ -179,10 +204,32 @@ class BurmeseKeyboardService : InputMethodService() {
     private lateinit var keySemi: TextView
     private lateinit var keyDot: TextView
 
+    // Numpad & Edit panel controls
+    private lateinit var numDot: TextView
+    private lateinit var numDash: TextView
+    private lateinit var numAbc: TextView
+    private lateinit var numSpace: ImageButton
+    private lateinit var numBackspace: ImageButton
+    private lateinit var numEnter: ImageButton
+    private lateinit var btnEditSelectToggle: TextView
+    private lateinit var btnEditClose: TextView
+    private lateinit var btnEditSelectAll: TextView
+    private lateinit var btnEditCut: TextView
+    private lateinit var btnEditCopy: TextView
+    private lateinit var btnEditPaste: TextView
+    private lateinit var btnEditHome: TextView
+    private lateinit var btnEditEnd: TextView
+    private lateinit var btnEditUp: ImageButton
+    private lateinit var btnEditDown: ImageButton
+    private lateinit var btnEditLeft: ImageButton
+    private lateinit var btnEditRight: ImageButton
+    private lateinit var btnEditBackspace: ImageButton
+
     override fun onCreate() {
         super.onCreate()
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         clipboardStore = ClipboardStore(applicationContext)
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         loadPreferences()
 
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -210,9 +257,14 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun loadPreferences() {
         hapticEnabled = prefs.getBoolean(PREF_HAPTIC, true)
+        soundEnabled = prefs.getBoolean(PREF_SOUND, false)
         numberRowEnabled = prefs.getBoolean(PREF_NUMBER_ROW, true)
         spaceAfterChipEnabled = prefs.getBoolean(PREF_SPACE_AFTER_CHIP, false)
         keyPopupEnabled = prefs.getBoolean(PREF_KEY_POPUP, true)
+        autoCapEnabled = prefs.getBoolean(PREF_AUTO_CAP, true)
+        doubleSpacePeriodEnabled = prefs.getBoolean(PREF_DOUBLE_SPACE_PERIOD, true)
+        swipeTypingEnabled = prefs.getBoolean(PREF_SWIPE_TYPING, true)
+        useWallpaper = prefs.getBoolean(PREF_USE_WALLPAPER, false)
         themeKey = prefs.getString(PREF_THEME, "auto") ?: "auto"
         heightKey = prefs.getString(PREF_HEIGHT, "normal") ?: "normal"
         oneHandedMode = prefs.getString(PREF_ONE_HANDED, "off") ?: "off"
@@ -234,9 +286,12 @@ class BurmeseKeyboardService : InputMethodService() {
         )
     }
 
-    private fun performKeyHaptic(view: View) {
+    private fun performKeyFeedback(view: View, soundEffect: Int = AudioManager.FX_KEYPRESS_STANDARD) {
         if (hapticEnabled) {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
+        if (soundEnabled) {
+            audioManager?.playSoundEffect(soundEffect, -1f)
         }
     }
 
@@ -250,12 +305,12 @@ class BurmeseKeyboardService : InputMethodService() {
                 }
             }
         } catch (_: Exception) {
-            // Clipboard access may be restricted in background on newer Android versions
         }
     }
 
     override fun onCreateInputView(): View {
         rootView = layoutInflater.inflate(R.layout.keyboard_view, null)
+        wallpaperBg = rootView.findViewById(R.id.wallpaper_bg)
         rootBg = rootView.findViewById(R.id.keyboard_root_bg)
         railLeft = rootView.findViewById(R.id.rail_left)
         railRight = rootView.findViewById(R.id.rail_right)
@@ -264,7 +319,10 @@ class BurmeseKeyboardService : InputMethodService() {
         btnExpandFromRight = rootView.findViewById(R.id.btn_expand_from_right)
         btnSwitchToRight = rootView.findViewById(R.id.btn_switch_to_right)
 
+        swipeContainer = rootView.findViewById(R.id.swipe_container)
         keysContainer = rootView.findViewById(R.id.keys_container)
+        numpadPanel = rootView.findViewById(R.id.numpad_panel)
+        editPanel = rootView.findViewById(R.id.edit_panel)
         emojiPanel = rootView.findViewById(R.id.emoji_panel)
         emojiTabs = rootView.findViewById(R.id.emoji_tabs)
         emojiGrid = rootView.findViewById(R.id.emoji_grid)
@@ -285,6 +343,7 @@ class BurmeseKeyboardService : InputMethodService() {
         toolbarActions = rootView.findViewById(R.id.toolbar_actions)
         btnEmojiPanel = rootView.findViewById(R.id.btn_emoji_panel)
         btnClipboardPanel = rootView.findViewById(R.id.btn_clipboard_panel)
+        btnEditPanel = rootView.findViewById(R.id.btn_edit_panel)
         btnVoiceInput = rootView.findViewById(R.id.btn_voice_input)
         btnOneHanded = rootView.findViewById(R.id.btn_one_handed)
 
@@ -305,59 +364,86 @@ class BurmeseKeyboardService : InputMethodService() {
         keySemi = rootView.findViewById(R.id.key_semi)
         keyDot = rootView.findViewById(R.id.key_dot)
 
+        numDot = rootView.findViewById(R.id.num_dot)
+        numDash = rootView.findViewById(R.id.num_dash)
+        numAbc = rootView.findViewById(R.id.num_abc)
+        numSpace = rootView.findViewById(R.id.num_space)
+        numBackspace = rootView.findViewById(R.id.num_backspace)
+        numEnter = rootView.findViewById(R.id.num_enter)
+
+        btnEditSelectToggle = rootView.findViewById(R.id.btn_edit_select_toggle)
+        btnEditClose = rootView.findViewById(R.id.btn_edit_close)
+        btnEditSelectAll = rootView.findViewById(R.id.btn_edit_select_all)
+        btnEditCut = rootView.findViewById(R.id.btn_edit_cut)
+        btnEditCopy = rootView.findViewById(R.id.btn_edit_copy)
+        btnEditPaste = rootView.findViewById(R.id.btn_edit_paste)
+        btnEditHome = rootView.findViewById(R.id.btn_edit_home)
+        btnEditEnd = rootView.findViewById(R.id.btn_edit_end)
+        btnEditUp = rootView.findViewById(R.id.btn_edit_up)
+        btnEditDown = rootView.findViewById(R.id.btn_edit_down)
+        btnEditLeft = rootView.findViewById(R.id.btn_edit_left)
+        btnEditRight = rootView.findViewById(R.id.btn_edit_right)
+        btnEditBackspace = rootView.findViewById(R.id.btn_edit_backspace)
+
         initPopupWindow()
 
         modeBadge.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             cycleLanguageMode()
         }
 
         btnGlobe.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             cycleLanguageMode()
         }
         btnGlobe.setOnLongClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.showInputMethodPicker()
             true
         }
 
         btnEmojiPanel.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             togglePanel(if (activePanel == ActivePanel.EMOJI) ActivePanel.KEYS else ActivePanel.EMOJI)
         }
         btnEmojiClose.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             togglePanel(ActivePanel.KEYS)
         }
         btnEmojiBackspace.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it, AudioManager.FX_KEYPRESS_DELETE)
             handleBackspace(fromRepeat = false)
         }
 
         btnClipboardPanel.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             captureCurrentPrimaryClip()
             togglePanel(if (activePanel == ActivePanel.CLIPBOARD) ActivePanel.KEYS else ActivePanel.CLIPBOARD)
         }
         btnClipClose.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             togglePanel(ActivePanel.KEYS)
         }
         btnClipClear.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             clipboardStore.clearUnpinned()
             renderClipboardList()
         }
 
+        btnEditPanel.setOnClickListener {
+            performKeyFeedback(it)
+            isEditSelecting = false
+            togglePanel(if (activePanel == ActivePanel.EDIT) ActivePanel.KEYS else ActivePanel.EDIT)
+        }
+
         btnVoiceInput.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             launchVoiceInput()
         }
 
         btnOneHanded.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             val next = when (oneHandedMode) {
                 "off" -> "right"
                 "right" -> "left"
@@ -366,24 +452,24 @@ class BurmeseKeyboardService : InputMethodService() {
             setOneHandedMode(next)
         }
         btnExpandFromLeft.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             setOneHandedMode("off")
         }
         btnExpandFromRight.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             setOneHandedMode("off")
         }
         btnSwitchToLeft.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             setOneHandedMode("left")
         }
         btnSwitchToRight.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             setOneHandedMode("right")
         }
 
         btnSymbols.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             activePanel = ActivePanel.KEYS
             isSymbolMode = !isSymbolMode
             symbolPage = 0
@@ -392,25 +478,31 @@ class BurmeseKeyboardService : InputMethodService() {
             updateModeUi()
         }
 
-        setupBackspaceGestures()
+        setupBackspaceGestures(btnBackspace)
         setupSpacebarGestures()
+        wireNumpadPanel()
+        wireEditPanel()
 
         btnEnter.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it, AudioManager.FX_KEYPRESS_RETURN)
             handleEnter()
         }
         btnComma.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             onCharacterKey(btnComma.text.toString())
         }
         btnPeriod.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             onCharacterKey(btnPeriod.text.toString())
         }
         btnPeriod.setOnLongClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             onCharacterKey("?")
             true
+        }
+
+        swipeContainer.onSwipeCompleted = { keys ->
+            handleSwipeInput(keys)
         }
 
         wireLetterKeys()
@@ -419,6 +511,148 @@ class BurmeseKeyboardService : InputMethodService() {
         updateEnterKey(currentInputEditorInfo)
         updateCandidates()
         return rootView
+    }
+
+    private fun handleSwipeInput(keys: List<Char>) {
+        val ic = currentInputConnection ?: return
+        val decoded = SwipeDecoder.decode(keys, mode)
+        if (decoded.isEmpty()) return
+
+        commitComposingIfNeeded()
+        val top = decoded.first()
+        val out = "$top "
+        ic.commitText(out, 1)
+        lastSwipeAlternatives = decoded
+        lastSwipeCommittedLen = out.length
+        lastCommittedWord = top
+        lastUndoRaw = keys.joinToString("")
+        lastUndoCommittedText = out
+
+        if (!isPasswordInput) {
+            serviceScope.launch(Dispatchers.IO) {
+                learningRepo.recordSelection("", top, keys.joinToString(""))
+            }
+        }
+        updateCandidates()
+    }
+
+    private fun wireNumpadPanel() {
+        val numIds = listOf(
+            R.id.num_1 to "1", R.id.num_2 to "2", R.id.num_3 to "3",
+            R.id.num_4 to "4", R.id.num_5 to "5", R.id.num_6 to "6",
+            R.id.num_7 to "7", R.id.num_8 to "8", R.id.num_9 to "9",
+            R.id.num_0 to "0"
+        )
+        for ((id, digit) in numIds) {
+            rootView.findViewById<TextView>(id)?.setOnClickListener {
+                performKeyFeedback(it)
+                currentInputConnection?.commitText(digit, 1)
+            }
+        }
+        numDash.setOnClickListener {
+            performKeyFeedback(it)
+            currentInputConnection?.commitText(numDash.text.toString(), 1)
+        }
+        numDot.setOnClickListener {
+            performKeyFeedback(it)
+            currentInputConnection?.commitText(numDot.text.toString(), 1)
+        }
+        numSpace.setOnClickListener {
+            performKeyFeedback(it, AudioManager.FX_KEYPRESS_SPACEBAR)
+            currentInputConnection?.commitText(" ", 1)
+        }
+        setupBackspaceGestures(numBackspace)
+        numAbc.setOnClickListener {
+            performKeyFeedback(it)
+            togglePanel(ActivePanel.KEYS)
+        }
+        numEnter.setOnClickListener {
+            performKeyFeedback(it, AudioManager.FX_KEYPRESS_RETURN)
+            handleEnter()
+        }
+    }
+
+    private fun wireEditPanel() {
+        btnEditClose.setOnClickListener {
+            performKeyFeedback(it)
+            isEditSelecting = false
+            togglePanel(ActivePanel.KEYS)
+        }
+        btnEditSelectAll.setOnClickListener {
+            performKeyFeedback(it)
+            currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
+        }
+        btnEditCut.setOnClickListener {
+            performKeyFeedback(it)
+            currentInputConnection?.performContextMenuAction(android.R.id.cut)
+        }
+        btnEditCopy.setOnClickListener {
+            performKeyFeedback(it)
+            currentInputConnection?.performContextMenuAction(android.R.id.copy)
+        }
+        btnEditPaste.setOnClickListener {
+            performKeyFeedback(it)
+            currentInputConnection?.performContextMenuAction(android.R.id.paste)
+        }
+        btnEditSelectToggle.setOnClickListener {
+            performKeyFeedback(it)
+            isEditSelecting = !isEditSelecting
+            updateEditSelectVisual()
+        }
+        btnEditLeft.setOnClickListener {
+            performKeyFeedback(it)
+            sendCursorMove(KeyEvent.KEYCODE_DPAD_LEFT)
+        }
+        btnEditRight.setOnClickListener {
+            performKeyFeedback(it)
+            sendCursorMove(KeyEvent.KEYCODE_DPAD_RIGHT)
+        }
+        btnEditUp.setOnClickListener {
+            performKeyFeedback(it)
+            sendCursorMove(KeyEvent.KEYCODE_DPAD_UP)
+        }
+        btnEditDown.setOnClickListener {
+            performKeyFeedback(it)
+            sendCursorMove(KeyEvent.KEYCODE_DPAD_DOWN)
+        }
+        btnEditHome.setOnClickListener {
+            performKeyFeedback(it)
+            sendCursorMove(KeyEvent.KEYCODE_MOVE_HOME)
+        }
+        btnEditEnd.setOnClickListener {
+            performKeyFeedback(it)
+            sendCursorMove(KeyEvent.KEYCODE_MOVE_END)
+        }
+        setupBackspaceGestures(btnEditBackspace)
+    }
+
+    private fun sendCursorMove(keyCode: Int) {
+        val ic = currentInputConnection ?: return
+        if (isEditSelecting) {
+            val now = android.os.SystemClock.uptimeMillis()
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0))
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, KeyEvent.META_SHIFT_ON))
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, KeyEvent.META_SHIFT_ON))
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0))
+        } else {
+            sendDownUpKeyEvents(keyCode)
+        }
+    }
+
+    private fun updateEditSelectVisual() {
+        if (!::themeColors.isInitialized || !::btnEditSelectToggle.isInitialized) return
+        val radius = dpF(6f)
+        if (isEditSelecting) {
+            btnEditSelectToggle.background = ThemePalette.makeKeyDrawable(
+                themeColors.actionFace, themeColors.actionShadow, themeColors.actionPressed, radius
+            )
+            btnEditSelectToggle.setTextColor(themeColors.actionText)
+        } else {
+            btnEditSelectToggle.background = ThemePalette.makeKeyDrawable(
+                themeColors.modifierFace, themeColors.modifierShadow, themeColors.modifierPressed, radius
+            )
+            btnEditSelectToggle.setTextColor(themeColors.modifierText)
+        }
     }
 
     private fun initPopupWindow() {
@@ -494,10 +728,25 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun applyVisualSettings() {
         if (!::rootView.isInitialized) return
-        themeColors = ThemePalette.resolve(this, themeKey)
+        val wallpaperFile = File(filesDir, WALLPAPER_FILENAME)
+        val hasWallpaper = useWallpaper && wallpaperFile.exists()
+        if (hasWallpaper) {
+            val bmp = BitmapFactory.decodeFile(wallpaperFile.absolutePath)
+            if (bmp != null) {
+                wallpaperBg.setImageBitmap(bmp)
+                wallpaperBg.visibility = View.VISIBLE
+            } else {
+                wallpaperBg.visibility = View.GONE
+            }
+        } else {
+            wallpaperBg.visibility = View.GONE
+        }
+
+        themeColors = ThemePalette.resolve(this, themeKey, translucentForWallpaper = hasWallpaper && wallpaperBg.visibility == View.VISIBLE)
         val radius = dpF(6f)
 
         rootBg.setBackgroundColor(themeColors.background)
+        swipeContainer.trailColor = themeColors.swipeTrail
         modeBadge.setTextColor(themeColors.badgeText)
         modeBadge.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -505,7 +754,7 @@ class BurmeseKeyboardService : InputMethodService() {
             setColor(themeColors.badgeBg)
         }
 
-        for (tb in listOf(btnEmojiPanel, btnClipboardPanel, btnVoiceInput, btnOneHanded)) {
+        for (tb in listOf(btnEmojiPanel, btnClipboardPanel, btnEditPanel, btnVoiceInput, btnOneHanded)) {
             tb.setColorFilter(themeColors.subText)
         }
         txtClipTitle.setTextColor(themeColors.letterText)
@@ -534,6 +783,20 @@ class BurmeseKeyboardService : InputMethodService() {
             }
         }
 
+        val numDigitIds = listOf(
+            R.id.num_1, R.id.num_2, R.id.num_3,
+            R.id.num_4, R.id.num_5, R.id.num_6,
+            R.id.num_7, R.id.num_8, R.id.num_9, R.id.num_0
+        )
+        for (id in numDigitIds) {
+            rootView.findViewById<TextView>(id)?.let { tv ->
+                tv.background = ThemePalette.makeKeyDrawable(
+                    themeColors.letterFace, themeColors.letterShadow, themeColors.letterPressed, radius
+                )
+                tv.setTextColor(themeColors.letterText)
+            }
+        }
+
         btnSpace.background = ThemePalette.makeKeyDrawable(
             themeColors.letterFace,
             themeColors.letterShadow,
@@ -542,7 +805,11 @@ class BurmeseKeyboardService : InputMethodService() {
         )
         btnSpace.setTextColor(themeColors.subText)
 
-        val modTextViews = listOf(btnSymbols, btnComma, btnPeriod, btnEmojiClose)
+        val modTextViews = listOf(
+            btnSymbols, btnComma, btnPeriod, btnEmojiClose,
+            numDash, numDot, numAbc,
+            btnEditSelectAll, btnEditCut, btnEditCopy, btnEditPaste, btnEditHome, btnEditEnd
+        )
         for (v in modTextViews) {
             v.background = ThemePalette.makeKeyDrawable(
                 themeColors.modifierFace,
@@ -553,9 +820,18 @@ class BurmeseKeyboardService : InputMethodService() {
             v.setTextColor(themeColors.modifierText)
         }
 
+        val letterEditArrows = listOf(btnEditUp, btnEditDown, btnEditLeft, btnEditRight)
+        for (ib in letterEditArrows) {
+            ib.background = ThemePalette.makeKeyDrawable(
+                themeColors.letterFace, themeColors.letterShadow, themeColors.letterPressed, radius
+            )
+            ib.setColorFilter(themeColors.letterText)
+        }
+
         val modImageButtons = listOf(
             btnBackspace, btnEmojiBackspace, btnGlobe,
-            btnExpandFromLeft, btnSwitchToLeft, btnExpandFromRight, btnSwitchToRight
+            btnExpandFromLeft, btnSwitchToLeft, btnExpandFromRight, btnSwitchToRight,
+            numSpace, numBackspace, btnEditBackspace
         )
         for (ib in modImageButtons) {
             ib.background = ThemePalette.makeKeyDrawable(
@@ -567,13 +843,19 @@ class BurmeseKeyboardService : InputMethodService() {
             ib.setColorFilter(themeColors.modifierText)
         }
 
-        btnEnter.background = ThemePalette.makeKeyDrawable(
-            themeColors.actionFace,
-            themeColors.actionShadow,
-            themeColors.actionPressed,
-            radius
+        for (actBtn in listOf(btnEnter, numEnter)) {
+            actBtn.background = ThemePalette.makeKeyDrawable(
+                themeColors.actionFace,
+                themeColors.actionShadow,
+                themeColors.actionPressed,
+                radius
+            )
+            actBtn.setColorFilter(themeColors.actionText)
+        }
+        btnEditClose.background = ThemePalette.makeKeyDrawable(
+            themeColors.actionFace, themeColors.actionShadow, themeColors.actionPressed, radius
         )
-        btnEnter.setColorFilter(themeColors.actionText)
+        btnEditClose.setTextColor(themeColors.actionText)
 
         val rowHeightDp = when (heightKey) {
             "compact" -> 39f
@@ -596,23 +878,36 @@ class BurmeseKeyboardService : InputMethodService() {
         railRight.visibility = if (oneHandedMode == "left") View.VISIBLE else View.GONE
 
         updateShiftVisual()
+        updateEditSelectVisual()
     }
 
     private fun togglePanel(target: ActivePanel) {
         activePanel = target
         updatePanelVisibility()
+        updateSwipeState()
         if (target == ActivePanel.EMOJI) {
             renderEmojiTabs()
             renderEmojiGrid()
         } else if (target == ActivePanel.CLIPBOARD) {
             renderClipboardList()
+        } else if (target == ActivePanel.EDIT) {
+            updateEditSelectVisual()
         }
     }
 
     private fun updatePanelVisibility() {
-        keysContainer.visibility = if (activePanel == ActivePanel.KEYS) View.VISIBLE else View.GONE
+        swipeContainer.visibility = if (activePanel == ActivePanel.KEYS) View.VISIBLE else View.GONE
+        numpadPanel.visibility = if (activePanel == ActivePanel.NUMPAD) View.VISIBLE else View.GONE
+        editPanel.visibility = if (activePanel == ActivePanel.EDIT) View.VISIBLE else View.GONE
         emojiPanel.visibility = if (activePanel == ActivePanel.EMOJI) View.VISIBLE else View.GONE
         clipboardPanel.visibility = if (activePanel == ActivePanel.CLIPBOARD) View.VISIBLE else View.GONE
+    }
+
+    private fun updateSwipeState() {
+        swipeContainer.isSwipeEnabled = swipeTypingEnabled &&
+            activePanel == ActivePanel.KEYS &&
+            !isSymbolMode &&
+            mode != KeyboardMode.MYANMAR_UNICODE
     }
 
     private fun getRecentEmojis(): List<String> {
@@ -655,7 +950,7 @@ class BurmeseKeyboardService : InputMethodService() {
                     }
                 }
                 setOnClickListener {
-                    performKeyHaptic(it)
+                    performKeyFeedback(it)
                     selectedEmojiTab = idx
                     renderEmojiTabs()
                     renderEmojiGrid()
@@ -693,7 +988,7 @@ class BurmeseKeyboardService : InputMethodService() {
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
                     if (emoji != null) {
                         setOnClickListener {
-                            performKeyHaptic(it)
+                            performKeyFeedback(it)
                             commitEmoji(emoji)
                         }
                     }
@@ -765,7 +1060,7 @@ class BurmeseKeyboardService : InputMethodService() {
                 setTextColor(themeColors.chipText)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
-                    performKeyHaptic(it)
+                    performKeyFeedback(it)
                     pasteText(item.text)
                 }
             }
@@ -789,7 +1084,7 @@ class BurmeseKeyboardService : InputMethodService() {
                         marginStart = dp(6f)
                     }
                     setOnClickListener {
-                        performKeyHaptic(it)
+                        performKeyFeedback(it)
                         pasteText(ZawgyiConverter.zg2uni(item.text))
                     }
                 }
@@ -803,7 +1098,7 @@ class BurmeseKeyboardService : InputMethodService() {
                 setPadding(dp(8f), dp(6f), dp(6f), dp(6f))
                 contentDescription = "Pin clip"
                 setOnClickListener {
-                    performKeyHaptic(it)
+                    performKeyFeedback(it)
                     clipboardStore.togglePin(item.text)
                     renderClipboardList()
                 }
@@ -817,7 +1112,7 @@ class BurmeseKeyboardService : InputMethodService() {
                 setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
                 contentDescription = "Delete clip"
                 setOnClickListener {
-                    performKeyHaptic(it)
+                    performKeyFeedback(it)
                     clipboardStore.deleteItem(item.text)
                     renderClipboardList()
                 }
@@ -891,7 +1186,7 @@ class BurmeseKeyboardService : InputMethodService() {
                 MotionEvent.ACTION_UP -> {
                     v.isPressed = false
                     if (!isDraggingCursor) {
-                        performKeyHaptic(v)
+                        performKeyFeedback(v, AudioManager.FX_KEYPRESS_SPACEBAR)
                         handleSpace()
                     }
                     isDraggingCursor = false
@@ -908,16 +1203,16 @@ class BurmeseKeyboardService : InputMethodService() {
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun setupBackspaceGestures() {
+    private fun setupBackspaceGestures(targetView: View) {
         val swipeLeftThreshold = dpF(28f)
         var downX = 0f
 
-        btnBackspace.setOnTouchListener { v, event ->
+        targetView.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
                     downX = event.rawX
-                    performKeyHaptic(v)
+                    performKeyFeedback(v, AudioManager.FX_KEYPRESS_DELETE)
                     isBackspaceHeld = true
                     isWordDeleteHeld = false
                     handleBackspace(fromRepeat = false)
@@ -987,30 +1282,26 @@ class BurmeseKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        val prevTheme = if (::themeColors.isInitialized) themeKey else ""
-        val prevHeight = heightKey
-        val prevOneHanded = oneHandedMode
         loadPreferences()
         isPasswordInput = isPasswordType(info)
         isSymbolMode = false
         symbolPage = 0
-        activePanel = ActivePanel.KEYS
+        isEditSelecting = false
+        activePanel = if (isNumericType(info)) ActivePanel.NUMPAD else ActivePanel.KEYS
         shiftState = ShiftState.OFF
         clearUndoState()
         if (isPasswordInput && mode == KeyboardMode.MYANGLISH) {
             mode = KeyboardMode.ENGLISH
         }
 
-        // Refresh shortcuts in case user edited them in MainActivity
         serviceScope.launch(Dispatchers.IO) {
             learningRepo.refreshShortcuts()
         }
 
         if (::rootView.isInitialized) {
+            applyVisualSettings()
             updatePanelVisibility()
-            if (prevTheme != themeKey || prevHeight != heightKey || prevOneHanded != oneHandedMode) {
-                applyVisualSettings()
-            }
+            updateNumpadForInputType(info)
             updateModeUi()
             updateEnterKey(info)
 
@@ -1019,6 +1310,8 @@ class BurmeseKeyboardService : InputMethodService() {
                 PendingVoiceResult.text = null
                 currentInputConnection?.commitText("$pendingVoice ", 1)
             }
+            checkAutoCap()
+            updateSwipeState()
             updateCandidates()
         }
     }
@@ -1041,6 +1334,28 @@ class BurmeseKeyboardService : InputMethodService() {
     private fun clearUndoState() {
         lastUndoRaw = ""
         lastUndoCommittedText = ""
+        lastSwipeAlternatives = emptyList()
+        lastSwipeCommittedLen = 0
+    }
+
+    private fun isNumericType(info: EditorInfo?): Boolean {
+        if (info == null) return false
+        val inputClass = info.inputType and InputType.TYPE_MASK_CLASS
+        return inputClass == InputType.TYPE_CLASS_NUMBER ||
+            inputClass == InputType.TYPE_CLASS_PHONE ||
+            inputClass == InputType.TYPE_CLASS_DATETIME
+    }
+
+    private fun updateNumpadForInputType(info: EditorInfo?) {
+        if (!::numDot.isInitialized) return
+        val inputClass = info?.inputType?.and(InputType.TYPE_MASK_CLASS) ?: 0
+        if (inputClass == InputType.TYPE_CLASS_PHONE) {
+            numDash.text = "*"
+            numDot.text = "#"
+        } else {
+            numDash.text = "-"
+            numDot.text = "."
+        }
     }
 
     private fun isPasswordType(info: EditorInfo?): Boolean {
@@ -1053,6 +1368,24 @@ class BurmeseKeyboardService : InputMethodService() {
                 variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
             InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
             else -> false
+        }
+    }
+
+    private fun checkAutoCap() {
+        if (!autoCapEnabled || mode != KeyboardMode.ENGLISH || isSymbolMode || isPasswordInput) return
+        if (shiftState == ShiftState.CAPS_LOCK) return
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(4, 0)?.toString() ?: ""
+        val shouldCap = before.isEmpty() ||
+            before.endsWith("\n") ||
+            before.endsWith(". ") ||
+            before.endsWith("! ") ||
+            before.endsWith("? ")
+        val target = if (shouldCap) ShiftState.SHIFTED else ShiftState.OFF
+        if (shiftState != target) {
+            shiftState = target
+            updateShiftVisual()
+            refreshKeyLabels()
         }
     }
 
@@ -1070,6 +1403,8 @@ class BurmeseKeyboardService : InputMethodService() {
             KeyboardMode.ENGLISH -> KeyboardMode.MYANGLISH
         }
         updateModeUi()
+        checkAutoCap()
+        updateSwipeState()
         updateCandidates()
     }
 
@@ -1114,6 +1449,7 @@ class BurmeseKeyboardService : InputMethodService() {
 
         updateShiftVisual()
         refreshKeyLabels()
+        updateSwipeState()
     }
 
     private fun updateShiftVisual() {
@@ -1175,6 +1511,7 @@ class BurmeseKeyboardService : InputMethodService() {
         val action = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
         if (noActionFlag) {
             btnEnter.setImageResource(R.drawable.ic_enter)
+            numEnter.setImageResource(R.drawable.ic_enter)
             return
         }
         val iconRes = when (action) {
@@ -1185,6 +1522,7 @@ class BurmeseKeyboardService : InputMethodService() {
             else -> R.drawable.ic_enter
         }
         btnEnter.setImageResource(iconRes)
+        numEnter.setImageResource(iconRes)
     }
 
     fun onCharacterKey(ch: String) {
@@ -1196,7 +1534,21 @@ class BurmeseKeyboardService : InputMethodService() {
             updateCandidates()
         } else {
             commitComposingIfNeeded()
-            ic.commitText(ch, 1)
+            if (mode == KeyboardMode.MYANMAR_UNICODE && !isSymbolMode) {
+                val before = ic.getTextBeforeCursor(8, 0)?.toString() ?: ""
+                val edit = BurmeseUnicodeHelper.computeSmartInsert(before, ch)
+                if (edit.deleteBeforeCount > 0) {
+                    ic.deleteSurroundingText(edit.deleteBeforeCount, 0)
+                }
+                ic.commitText(edit.insertText, 1)
+            } else {
+                ic.commitText(ch, 1)
+            }
+            if (mode == KeyboardMode.ENGLISH && ch in listOf(".", "!", "?")) {
+                // Keep shift ready after space
+            } else if (mode == KeyboardMode.ENGLISH) {
+                checkAutoCap()
+            }
         }
     }
 
@@ -1236,9 +1588,25 @@ class BurmeseKeyboardService : InputMethodService() {
             val ranked = getRankedCandidates(raw)
             val top = ranked.firstOrNull()?.text ?: raw
             commitWordWithLearning(top, appendSpace = true, rawInput = raw, allowUndo = true)
-        } else {
-            clearUndoState()
-            ic.commitText(" ", 1)
+            return
+        }
+
+        clearUndoState()
+        val now = System.currentTimeMillis()
+        if (mode == KeyboardMode.ENGLISH && doubleSpacePeriodEnabled && (now - lastSpaceTapTime) < 450L) {
+            val before = ic.getTextBeforeCursor(3, 0)?.toString() ?: ""
+            if (before.length >= 2 && before.endsWith(" ") && before[before.length - 2].isLetterOrDigit()) {
+                ic.deleteSurroundingText(1, 0)
+                ic.commitText(". ", 1)
+                lastSpaceTapTime = 0L
+                checkAutoCap()
+                return
+            }
+        }
+        lastSpaceTapTime = now
+        ic.commitText(" ", 1)
+        if (mode == KeyboardMode.ENGLISH) {
+            checkAutoCap()
         }
     }
 
@@ -1255,7 +1623,7 @@ class BurmeseKeyboardService : InputMethodService() {
             return
         }
 
-        if (!fromRepeat && lastUndoRaw.isNotEmpty() && lastUndoCommittedText.isNotEmpty()) {
+        if (!fromRepeat && lastUndoRaw.isNotEmpty() && lastUndoCommittedText.isNotEmpty() && lastSwipeAlternatives.isEmpty()) {
             val before = ic.getTextBeforeCursor(lastUndoCommittedText.length, 0)?.toString()
             if (before == lastUndoCommittedText) {
                 ic.deleteSurroundingText(lastUndoCommittedText.length, 0)
@@ -1274,6 +1642,9 @@ class BurmeseKeyboardService : InputMethodService() {
             ic.commitText("", 1)
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        }
+        if (mode == KeyboardMode.ENGLISH) {
+            checkAutoCap()
         }
     }
 
@@ -1296,6 +1667,9 @@ class BurmeseKeyboardService : InputMethodService() {
             ic.performEditorAction(action)
         } else {
             ic.commitText("\n", 1)
+            if (mode == KeyboardMode.ENGLISH) {
+                checkAutoCap()
+            }
         }
         lastCommittedWord = ""
         updateCandidates()
@@ -1319,7 +1693,6 @@ class BurmeseKeyboardService : InputMethodService() {
 
         val merged = LinkedHashMap<String, PhoneticCandidate>()
 
-        // Highest priority: exact personal custom shortcut
         learningRepo.cachedShortcuts[raw.trim().lowercase()]?.let { expansion ->
             merged[expansion] = PhoneticCandidate(expansion, "Shortcut", 150)
         }
@@ -1362,6 +1735,25 @@ class BurmeseKeyboardService : InputMethodService() {
         candidateContainer.removeAllViews()
         if (isPasswordInput) {
             toolbarActions.visibility = View.GONE
+            return
+        }
+
+        if (lastSwipeAlternatives.size > 1 && composingBuffer.isEmpty()) {
+            toolbarActions.visibility = View.GONE
+            for (alt in lastSwipeAlternatives) {
+                addSuggestionChip(alt) {
+                    val ic = currentInputConnection ?: return@addSuggestionChip
+                    if (lastSwipeCommittedLen > 0) {
+                        ic.deleteSurroundingText(lastSwipeCommittedLen, 0)
+                    }
+                    val out = "$alt "
+                    ic.commitText(out, 1)
+                    lastCommittedWord = alt
+                    lastSwipeCommittedLen = out.length
+                    clearUndoState()
+                    updateCandidates()
+                }
+            }
             return
         }
 
@@ -1441,7 +1833,7 @@ class BurmeseKeyboardService : InputMethodService() {
             }
             layoutParams = params
             setOnClickListener {
-                performKeyHaptic(it)
+                performKeyFeedback(it)
                 onClick()
             }
         }
@@ -1549,7 +1941,7 @@ class BurmeseKeyboardService : InputMethodService() {
                     v.isPressed = true
                     longTriggered = false
                     cancelled = false
-                    performKeyHaptic(v)
+                    performKeyFeedback(v)
                     val primary = primaryProvider()
                     val alt = longPressProvider()
                     showKeyPopup(v, primary, alt)
@@ -1558,7 +1950,7 @@ class BurmeseKeyboardService : InputMethodService() {
                         val r = Runnable {
                             if (!cancelled && v.isPressed) {
                                 longTriggered = true
-                                performKeyHaptic(v)
+                                performKeyFeedback(v)
                                 showKeyPopup(v, alt, null)
                             }
                         }
@@ -1606,7 +1998,7 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun wireLetterKeys() {
         btnShift.setOnClickListener {
-            performKeyHaptic(it)
+            performKeyFeedback(it)
             if (isSymbolMode) {
                 symbolPage = if (symbolPage == 0) 1 else 0
                 updateShiftVisual()
@@ -1637,8 +2029,12 @@ class BurmeseKeyboardService : InputMethodService() {
             )
         }
 
+        swipeContainer.clearRegisteredKeys()
         for (m in keyMappings) {
             val tv = rootView.findViewById<TextView>(m.viewId) ?: continue
+            if (m.en.length == 1 && m.en[0].isLetter()) {
+                swipeContainer.registerLetterKey(tv) { m.en[0] }
+            }
             attachKeyTouchHandler(
                 tv = tv,
                 primaryProvider = {

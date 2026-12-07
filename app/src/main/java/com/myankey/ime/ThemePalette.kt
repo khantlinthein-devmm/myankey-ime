@@ -32,12 +32,13 @@ data class KeyboardThemeColors(
     val popupBg: Int,
     val popupBorder: Int,
     val popupText: Int,
-    val subText: Int
+    val subText: Int,
+    val swipeTrail: Int
 )
 
 object ThemePalette {
 
-    fun resolve(context: Context, themeKey: String): KeyboardThemeColors {
+    fun resolve(context: Context, themeKey: String, translucentForWallpaper: Boolean = false): KeyboardThemeColors {
         val effective = if (themeKey == "auto") {
             val nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             if (nightMode == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
@@ -45,112 +46,125 @@ object ThemePalette {
             themeKey
         }
 
-        return when (effective) {
+        val base = when (effective) {
             "dark" -> KeyboardThemeColors(
-                background = Color.parseColor("#181C22"),
-                letterFace = Color.parseColor("#2B313B"),
-                letterPressed = Color.parseColor("#3B4250"),
-                letterShadow = Color.parseColor("#101318"),
-                letterText = Color.parseColor("#F1F5F9"),
-                numberText = Color.parseColor("#CBD5E1"),
-                modifierFace = Color.parseColor("#21262F"),
-                modifierPressed = Color.parseColor("#323946"),
-                modifierShadow = Color.parseColor("#0D1014"),
-                modifierText = Color.parseColor("#E2E8F0"),
-                actionFace = Color.parseColor("#0D9488"),
-                actionPressed = Color.parseColor("#0F766E"),
-                actionShadow = Color.parseColor("#064E47"),
+                background = Color.parseColor("#0A1628"),
+                letterFace = Color.parseColor("#162640"),
+                letterPressed = Color.parseColor("#22385C"),
+                letterShadow = Color.parseColor("#060E1A"),
+                letterText = Color.parseColor("#F1F6FF"),
+                numberText = Color.parseColor("#B8CEEC"),
+                modifierFace = Color.parseColor("#101D32"),
+                modifierPressed = Color.parseColor("#1C3050"),
+                modifierShadow = Color.parseColor("#050B16"),
+                modifierText = Color.parseColor("#DCE9FA"),
+                actionFace = Color.parseColor("#007BFF"),
+                actionPressed = Color.parseColor("#005EEB"),
+                actionShadow = Color.parseColor("#0043A8"),
                 actionText = Color.WHITE,
-                chipBg = Color.parseColor("#252B34"),
-                chipPressed = Color.parseColor("#353D4A"),
-                chipBorder = Color.parseColor("#343C49"),
-                chipText = Color.parseColor("#F1F5F9"),
-                badgeBg = Color.parseColor("#134E4A"),
-                badgeText = Color.parseColor("#5EEAD4"),
-                popupBg = Color.parseColor("#374151"),
-                popupBorder = Color.parseColor("#4B5563"),
+                chipBg = Color.parseColor("#132238"),
+                chipPressed = Color.parseColor("#1D3354"),
+                chipBorder = Color.parseColor("#233B5E"),
+                chipText = Color.parseColor("#F1F6FF"),
+                badgeBg = Color.parseColor("#103261"),
+                badgeText = Color.parseColor("#5EB5FF"),
+                popupBg = Color.parseColor("#1B3152"),
+                popupBorder = Color.parseColor("#2F5284"),
                 popupText = Color.WHITE,
-                subText = Color.parseColor("#94A3B8")
+                subText = Color.parseColor("#8BAAD2"),
+                swipeTrail = Color.parseColor("#38A3FF")
             )
             "amoled" -> KeyboardThemeColors(
                 background = Color.parseColor("#000000"),
-                letterFace = Color.parseColor("#1A1A1A"),
-                letterPressed = Color.parseColor("#2E2E2E"),
-                letterShadow = Color.parseColor("#050505"),
+                letterFace = Color.parseColor("#141923"),
+                letterPressed = Color.parseColor("#232C3D"),
+                letterShadow = Color.parseColor("#05070A"),
                 letterText = Color.parseColor("#FFFFFF"),
-                numberText = Color.parseColor("#D4D4D8"),
-                modifierFace = Color.parseColor("#111111"),
-                modifierPressed = Color.parseColor("#262626"),
+                numberText = Color.parseColor("#B4C6E0"),
+                modifierFace = Color.parseColor("#0D1118"),
+                modifierPressed = Color.parseColor("#1C2433"),
                 modifierShadow = Color.parseColor("#000000"),
-                modifierText = Color.parseColor("#E4E4E7"),
-                actionFace = Color.parseColor("#0F766E"),
-                actionPressed = Color.parseColor("#0A5C55"),
-                actionShadow = Color.parseColor("#042F2C"),
+                modifierText = Color.parseColor("#E2ECFA"),
+                actionFace = Color.parseColor("#006BFF"),
+                actionPressed = Color.parseColor("#0052CC"),
+                actionShadow = Color.parseColor("#00388F"),
                 actionText = Color.WHITE,
-                chipBg = Color.parseColor("#161616"),
-                chipPressed = Color.parseColor("#282828"),
-                chipBorder = Color.parseColor("#27272A"),
-                chipText = Color.parseColor("#FAFAFA"),
-                badgeBg = Color.parseColor("#0F3D38"),
-                badgeText = Color.parseColor("#5EEAD4"),
-                popupBg = Color.parseColor("#27272A"),
-                popupBorder = Color.parseColor("#3F3F46"),
+                chipBg = Color.parseColor("#111620"),
+                chipPressed = Color.parseColor("#1D2638"),
+                chipBorder = Color.parseColor("#222D42"),
+                chipText = Color.parseColor("#FFFFFF"),
+                badgeBg = Color.parseColor("#0A254D"),
+                badgeText = Color.parseColor("#5EB5FF"),
+                popupBg = Color.parseColor("#1A2232"),
+                popupBorder = Color.parseColor("#2E3D59"),
                 popupText = Color.WHITE,
-                subText = Color.parseColor("#A1A1AA")
+                subText = Color.parseColor("#8CA3C7"),
+                swipeTrail = Color.parseColor("#38A3FF")
             )
-            "teal" -> KeyboardThemeColors(
-                background = Color.parseColor("#0D2426"),
-                letterFace = Color.parseColor("#15383B"),
-                letterPressed = Color.parseColor("#1F4F53"),
-                letterShadow = Color.parseColor("#071718"),
-                letterText = Color.parseColor("#ECFDF5"),
-                numberText = Color.parseColor("#99F6E4"),
-                modifierFace = Color.parseColor("#102E31"),
-                modifierPressed = Color.parseColor("#1A4347"),
-                modifierShadow = Color.parseColor("#051213"),
-                modifierText = Color.parseColor("#CCFBF1"),
-                actionFace = Color.parseColor("#14B8A6"),
-                actionPressed = Color.parseColor("#0D9488"),
-                actionShadow = Color.parseColor("#0A5C55"),
-                actionText = Color.parseColor("#042F2E"),
-                chipBg = Color.parseColor("#143336"),
-                chipPressed = Color.parseColor("#1D474B"),
-                chipBorder = Color.parseColor("#1E4E52"),
-                chipText = Color.parseColor("#F0FDFA"),
-                badgeBg = Color.parseColor("#115E59"),
-                badgeText = Color.parseColor("#99F6E4"),
-                popupBg = Color.parseColor("#134E4A"),
-                popupBorder = Color.parseColor("#2DD4BF"),
-                popupText = Color.WHITE,
-                subText = Color.parseColor("#5EEAD4")
+            "blue" -> KeyboardThemeColors(
+                background = Color.parseColor("#0052D4"),
+                letterFace = Color.parseColor("#EBF3FF"),
+                letterPressed = Color.parseColor("#CFE2FF"),
+                letterShadow = Color.parseColor("#003894"),
+                letterText = Color.parseColor("#0B1F3A"),
+                numberText = Color.parseColor("#14396B"),
+                modifierFace = Color.parseColor("#0041AA"),
+                modifierPressed = Color.parseColor("#00348A"),
+                modifierShadow = Color.parseColor("#00296E"),
+                modifierText = Color.parseColor("#EBF3FF"),
+                actionFace = Color.parseColor("#00A8FF"),
+                actionPressed = Color.parseColor("#008CD6"),
+                actionShadow = Color.parseColor("#006BA3"),
+                actionText = Color.WHITE,
+                chipBg = Color.parseColor("#0043B0"),
+                chipPressed = Color.parseColor("#00358C"),
+                chipBorder = Color.parseColor("#1E6BE0"),
+                chipText = Color.parseColor("#FFFFFF"),
+                badgeBg = Color.parseColor("#00358C"),
+                badgeText = Color.parseColor("#99D5FF"),
+                popupBg = Color.parseColor("#FFFFFF"),
+                popupBorder = Color.parseColor("#99C4FF"),
+                popupText = Color.parseColor("#0B1F3A"),
+                subText = Color.parseColor("#BFE0FF"),
+                swipeTrail = Color.parseColor("#7DD3FC")
             )
             else -> KeyboardThemeColors(
-                background = Color.parseColor("#ECEFF4"),
+                // Logo-matched Light theme: Ice-White + Deep Navy (#0B1F3A) + Electric Blue (#0066FF)
+                background = Color.parseColor("#EDF3FA"),
                 letterFace = Color.parseColor("#FFFFFF"),
-                letterPressed = Color.parseColor("#D5DCE4"),
-                letterShadow = Color.parseColor("#B8C0CC"),
-                letterText = Color.parseColor("#1E293B"),
-                numberText = Color.parseColor("#334155"),
-                modifierFace = Color.parseColor("#D4DBE4"),
-                modifierPressed = Color.parseColor("#B7C0CC"),
-                modifierShadow = Color.parseColor("#AEB7C4"),
-                modifierText = Color.parseColor("#1E293B"),
-                actionFace = Color.parseColor("#0F766E"),
-                actionPressed = Color.parseColor("#0A5C55"),
-                actionShadow = Color.parseColor("#094D47"),
+                letterPressed = Color.parseColor("#DCE8F7"),
+                letterShadow = Color.parseColor("#B6C7DC"),
+                letterText = Color.parseColor("#0B1F3A"),
+                numberText = Color.parseColor("#274770"),
+                modifierFace = Color.parseColor("#D7E4F5"),
+                modifierPressed = Color.parseColor("#BED2EC"),
+                modifierShadow = Color.parseColor("#A7BDD9"),
+                modifierText = Color.parseColor("#0F294A"),
+                actionFace = Color.parseColor("#0066FF"),
+                actionPressed = Color.parseColor("#0052CC"),
+                actionShadow = Color.parseColor("#0040A3"),
                 actionText = Color.WHITE,
                 chipBg = Color.parseColor("#FFFFFF"),
-                chipPressed = Color.parseColor("#DCE3EC"),
-                chipBorder = Color.parseColor("#DCE2EA"),
-                chipText = Color.parseColor("#1E293B"),
-                badgeBg = Color.parseColor("#D9F2EE"),
-                badgeText = Color.parseColor("#0F766E"),
+                chipPressed = Color.parseColor("#DFECFC"),
+                chipBorder = Color.parseColor("#CFE0F5"),
+                chipText = Color.parseColor("#0B1F3A"),
+                badgeBg = Color.parseColor("#DCEBFF"),
+                badgeText = Color.parseColor("#005EEB"),
                 popupBg = Color.parseColor("#FFFFFF"),
-                popupBorder = Color.parseColor("#CBD5E1"),
-                popupText = Color.parseColor("#0F172A"),
-                subText = Color.parseColor("#64748B")
+                popupBorder = Color.parseColor("#BDD4F2"),
+                popupText = Color.parseColor("#0B1F3A"),
+                subText = Color.parseColor("#4B668C"),
+                swipeTrail = Color.parseColor("#007BFF")
             )
         }
+
+        if (!translucentForWallpaper) return base
+        return base.copy(
+            background = Color.argb(120, Color.red(base.background), Color.green(base.background), Color.blue(base.background)),
+            letterFace = Color.argb(215, Color.red(base.letterFace), Color.green(base.letterFace), Color.blue(base.letterFace)),
+            modifierFace = Color.argb(205, Color.red(base.modifierFace), Color.green(base.modifierFace), Color.blue(base.modifierFace)),
+            chipBg = Color.argb(215, Color.red(base.chipBg), Color.green(base.chipBg), Color.blue(base.chipBg))
+        )
     }
 
     fun makeKeyDrawable(face: Int, shadow: Int, pressed: Int, radiusPx: Float): Drawable {
