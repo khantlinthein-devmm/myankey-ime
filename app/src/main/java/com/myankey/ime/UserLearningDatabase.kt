@@ -33,6 +33,12 @@ data class LearnedMappingEntity(
     val frequency: Int
 )
 
+@Entity(tableName = "custom_shortcuts")
+data class CustomShortcutEntity(
+    @PrimaryKey val shortcut: String,
+    val expansion: String
+)
+
 @Dao
 interface UserLearningDao {
     @Query("SELECT * FROM learned_words ORDER BY frequency DESC LIMIT 200")
@@ -53,6 +59,15 @@ interface UserLearningDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMapping(entity: LearnedMappingEntity)
 
+    @Query("SELECT * FROM custom_shortcuts ORDER BY shortcut ASC")
+    suspend fun getAllShortcuts(): List<CustomShortcutEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertShortcut(entity: CustomShortcutEntity)
+
+    @Query("DELETE FROM custom_shortcuts WHERE shortcut = :shortcut")
+    suspend fun deleteShortcut(shortcut: String)
+
     @Query("DELETE FROM learned_words")
     suspend fun clearWords()
 
@@ -64,8 +79,13 @@ interface UserLearningDao {
 }
 
 @Database(
-    entities = [LearnedWordEntity::class, LearnedBigramEntity::class, LearnedMappingEntity::class],
-    version = 2,
+    entities = [
+        LearnedWordEntity::class,
+        LearnedBigramEntity::class,
+        LearnedMappingEntity::class,
+        CustomShortcutEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class UserLearningDatabase : RoomDatabase() {
@@ -95,6 +115,7 @@ class UserLearningRepository(db: UserLearningDatabase) {
     val cachedUnigrams = ConcurrentHashMap<String, Int>()
     val cachedBigrams = ConcurrentHashMap<String, MutableMap<String, Int>>()
     val cachedMappings = ConcurrentHashMap<String, MutableMap<String, Int>>()
+    val cachedShortcuts = ConcurrentHashMap<String, String>()
 
     suspend fun loadInitialCache() {
         dao.getTopWords().forEach { cachedUnigrams[it.word] = it.frequency }
@@ -106,6 +127,28 @@ class UserLearningRepository(db: UserLearningDatabase) {
             val map = cachedMappings.getOrPut(it.roman) { ConcurrentHashMap() }
             map[it.myanmar] = it.frequency
         }
+        refreshShortcuts()
+    }
+
+    suspend fun refreshShortcuts(): List<CustomShortcutEntity> {
+        val list = dao.getAllShortcuts()
+        cachedShortcuts.clear()
+        list.forEach { cachedShortcuts[it.shortcut] = it.expansion }
+        return list
+    }
+
+    suspend fun saveShortcut(shortcut: String, expansion: String) {
+        val cleanKey = shortcut.trim().lowercase()
+        val cleanVal = expansion.trim()
+        if (cleanKey.isEmpty() || cleanVal.isEmpty()) return
+        cachedShortcuts[cleanKey] = cleanVal
+        dao.upsertShortcut(CustomShortcutEntity(cleanKey, cleanVal))
+    }
+
+    suspend fun removeShortcut(shortcut: String) {
+        val cleanKey = shortcut.trim().lowercase()
+        cachedShortcuts.remove(cleanKey)
+        dao.deleteShortcut(cleanKey)
     }
 
     suspend fun recordSelection(prevWord: String, chosenWord: String, rawInput: String = "") {

@@ -12,13 +12,33 @@ android {
         applicationId = "com.myankey.ime"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
+    }
+
+    val ciKeystorePath = System.getenv("MYANKEY_KEYSTORE_PATH")
+    if (!ciKeystorePath.isNullOrBlank() && file(ciKeystorePath).exists()) {
+        signingConfigs {
+            create("ci") {
+                storeFile = file(ciKeystorePath)
+                storePassword = System.getenv("MYANKEY_STORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("MYANKEY_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("MYANKEY_KEY_PASSWORD") ?: ""
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            if (signingConfigs.findByName("ci") != null) {
+                signingConfig = signingConfigs.getByName("ci")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (signingConfigs.findByName("ci") != null) {
+                signingConfig = signingConfigs.getByName("ci")
+            }
         }
     }
 

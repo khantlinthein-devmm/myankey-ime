@@ -1,21 +1,30 @@
 package com.myankey.ime
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.Space
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 enum class KeyboardMode {
     MYANGLISH,
@@ -37,6 +47,12 @@ private enum class ShiftState {
     CAPS_LOCK
 }
 
+private enum class ActivePanel {
+    KEYS,
+    EMOJI,
+    CLIPBOARD
+}
+
 class BurmeseKeyboardService : InputMethodService() {
 
     companion object {
@@ -44,12 +60,19 @@ class BurmeseKeyboardService : InputMethodService() {
         const val PREF_HAPTIC = "pref_haptic"
         const val PREF_NUMBER_ROW = "pref_number_row"
         const val PREF_SPACE_AFTER_CHIP = "pref_space_after_chip"
+        const val PREF_KEY_POPUP = "pref_key_popup"
+        const val PREF_THEME = "pref_theme"
+        const val PREF_HEIGHT = "pref_height"
+        const val PREF_ONE_HANDED = "pref_one_handed"
+        private const val PREF_RECENT_EMOJIS = "pref_recent_emojis"
     }
 
     private var mode: KeyboardMode = KeyboardMode.MYANGLISH
     private var shiftState: ShiftState = ShiftState.OFF
     private var isSymbolMode: Boolean = false
     private var symbolPage: Int = 0
+    private var activePanel: ActivePanel = ActivePanel.KEYS
+    private var selectedEmojiTab: Int = 1 // 0 = recent, 1..5 = categories
     private var lastShiftTapTime: Long = 0L
 
     private val composingBuffer = StringBuilder()
@@ -61,28 +84,87 @@ class BurmeseKeyboardService : InputMethodService() {
     private var hapticEnabled: Boolean = true
     private var numberRowEnabled: Boolean = true
     private var spaceAfterChipEnabled: Boolean = false
+    private var keyPopupEnabled: Boolean = true
+    private var themeKey: String = "auto"
+    private var heightKey: String = "normal"
+    private var oneHandedMode: String = "off"
 
+    private lateinit var themeColors: KeyboardThemeColors
     private lateinit var prefs: SharedPreferences
+    private lateinit var clipboardStore: ClipboardStore
+    private var clipboardManager: ClipboardManager? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var learningRepo: UserLearningRepository
 
-    private val repeatHandler = Handler(Looper.getMainLooper())
+    private val handler = Handler(Looper.getMainLooper())
     private var isBackspaceHeld = false
+    private var isWordDeleteHeld = false
+
     private val backspaceRepeatRunnable = object : Runnable {
         override fun run() {
-            if (!isBackspaceHeld) return
+            if (!isBackspaceHeld || isWordDeleteHeld) return
             handleBackspace(fromRepeat = true)
-            repeatHandler.postDelayed(this, 55L)
+            handler.postDelayed(this, 55L)
         }
     }
 
+    private val wordDeleteRepeatRunnable = object : Runnable {
+        override fun run() {
+            if (!isWordDeleteHeld) return
+            deleteWordBeforeCursor()
+            handler.postDelayed(this, 140L)
+        }
+    }
+
+    private val clipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureCurrentPrimaryClip()
+        if (::clipboardPanel.isInitialized && activePanel == ActivePanel.CLIPBOARD) {
+            renderClipboardList()
+        }
+    }
+
+    private var keyPopupWindow: PopupWindow? = null
+    private var popupCard: LinearLayout? = null
+    private var popupPrimary: TextView? = null
+    private var popupHint: TextView? = null
+
     private lateinit var rootView: View
+    private lateinit var rootBg: LinearLayout
+    private lateinit var railLeft: LinearLayout
+    private lateinit var railRight: LinearLayout
+    private lateinit var btnExpandFromLeft: TextView
+    private lateinit var btnSwitchToLeft: TextView
+    private lateinit var btnExpandFromRight: TextView
+    private lateinit var btnSwitchToRight: TextView
+    private lateinit var keysContainer: LinearLayout
+    private lateinit var emojiPanel: LinearLayout
+    private lateinit var emojiTabs: LinearLayout
+    private lateinit var emojiGrid: LinearLayout
+    private lateinit var btnEmojiClose: TextView
+    private lateinit var btnEmojiBackspace: TextView
+    private lateinit var clipboardPanel: LinearLayout
+    private lateinit var clipboardList: LinearLayout
+    private lateinit var txtClipTitle: TextView
+    private lateinit var btnClipClear: TextView
+    private lateinit var btnClipClose: TextView
+
     private lateinit var rowNumbers: LinearLayout
+    private lateinit var row1: LinearLayout
+    private lateinit var row2: LinearLayout
+    private lateinit var row3: LinearLayout
+    private lateinit var rowBottom: LinearLayout
+    private lateinit var toolbarActions: LinearLayout
+    private lateinit var btnEmojiPanel: TextView
+    private lateinit var btnClipboardPanel: TextView
+    private lateinit var btnVoiceInput: TextView
+    private lateinit var btnOneHanded: TextView
+
     private lateinit var candidateContainer: LinearLayout
     private lateinit var modeBadge: TextView
     private lateinit var btnShift: TextView
     private lateinit var btnSymbols: TextView
+    private lateinit var btnGlobe: ImageButton
     private lateinit var btnComma: TextView
     private lateinit var btnSpace: TextView
     private lateinit var btnPeriod: TextView
@@ -96,7 +178,13 @@ class BurmeseKeyboardService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        clipboardStore = ClipboardStore(applicationContext)
         loadPreferences()
+
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipChangedListener)
+        captureCurrentPrimaryClip()
+
         learningRepo = UserLearningRepository(UserLearningDatabase.getInstance(applicationContext))
         serviceScope.launch {
             withContext(Dispatchers.IO) {
@@ -109,7 +197,9 @@ class BurmeseKeyboardService : InputMethodService() {
     }
 
     override fun onDestroy() {
-        repeatHandler.removeCallbacksAndMessages(null)
+        handler.removeCallbacksAndMessages(null)
+        keyPopupWindow?.dismiss()
+        clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -118,6 +208,26 @@ class BurmeseKeyboardService : InputMethodService() {
         hapticEnabled = prefs.getBoolean(PREF_HAPTIC, true)
         numberRowEnabled = prefs.getBoolean(PREF_NUMBER_ROW, true)
         spaceAfterChipEnabled = prefs.getBoolean(PREF_SPACE_AFTER_CHIP, false)
+        keyPopupEnabled = prefs.getBoolean(PREF_KEY_POPUP, true)
+        themeKey = prefs.getString(PREF_THEME, "auto") ?: "auto"
+        heightKey = prefs.getString(PREF_HEIGHT, "normal") ?: "normal"
+        oneHandedMode = prefs.getString(PREF_ONE_HANDED, "off") ?: "off"
+    }
+
+    private fun dp(value: Float): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun dpF(value: Float): Float {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            resources.displayMetrics
+        )
     }
 
     private fun performKeyHaptic(view: View) {
@@ -126,13 +236,59 @@ class BurmeseKeyboardService : InputMethodService() {
         }
     }
 
+    private fun captureCurrentPrimaryClip() {
+        try {
+            val clip: ClipData? = clipboardManager?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                val text = clip.getItemAt(0).coerceToText(this)?.toString()
+                if (!text.isNullOrBlank() && text.length <= 2000) {
+                    clipboardStore.addClip(text)
+                }
+            }
+        } catch (_: Exception) {
+            // Clipboard access may be restricted in background on newer Android versions
+        }
+    }
+
     override fun onCreateInputView(): View {
         rootView = layoutInflater.inflate(R.layout.keyboard_view, null)
+        rootBg = rootView.findViewById(R.id.keyboard_root_bg)
+        railLeft = rootView.findViewById(R.id.rail_left)
+        railRight = rootView.findViewById(R.id.rail_right)
+        btnExpandFromLeft = rootView.findViewById(R.id.btn_expand_from_left)
+        btnSwitchToLeft = rootView.findViewById(R.id.btn_switch_to_left)
+        btnExpandFromRight = rootView.findViewById(R.id.btn_expand_from_right)
+        btnSwitchToRight = rootView.findViewById(R.id.btn_switch_to_right)
+
+        keysContainer = rootView.findViewById(R.id.keys_container)
+        emojiPanel = rootView.findViewById(R.id.emoji_panel)
+        emojiTabs = rootView.findViewById(R.id.emoji_tabs)
+        emojiGrid = rootView.findViewById(R.id.emoji_grid)
+        btnEmojiClose = rootView.findViewById(R.id.btn_emoji_close)
+        btnEmojiBackspace = rootView.findViewById(R.id.btn_emoji_backspace)
+
+        clipboardPanel = rootView.findViewById(R.id.clipboard_panel)
+        clipboardList = rootView.findViewById(R.id.clipboard_list)
+        txtClipTitle = rootView.findViewById(R.id.txt_clip_title)
+        btnClipClear = rootView.findViewById(R.id.btn_clip_clear)
+        btnClipClose = rootView.findViewById(R.id.btn_clip_close)
+
         rowNumbers = rootView.findViewById(R.id.row_numbers)
+        row1 = rootView.findViewById(R.id.row_1)
+        row2 = rootView.findViewById(R.id.row_2)
+        row3 = rootView.findViewById(R.id.row_3)
+        rowBottom = rootView.findViewById(R.id.row_bottom)
+        toolbarActions = rootView.findViewById(R.id.toolbar_actions)
+        btnEmojiPanel = rootView.findViewById(R.id.btn_emoji_panel)
+        btnClipboardPanel = rootView.findViewById(R.id.btn_clipboard_panel)
+        btnVoiceInput = rootView.findViewById(R.id.btn_voice_input)
+        btnOneHanded = rootView.findViewById(R.id.btn_one_handed)
+
         candidateContainer = rootView.findViewById(R.id.candidate_container)
         modeBadge = rootView.findViewById(R.id.mode_indicator)
         btnShift = rootView.findViewById(R.id.btn_shift)
         btnSymbols = rootView.findViewById(R.id.btn_symbols)
+        btnGlobe = rootView.findViewById(R.id.btn_globe)
         btnComma = rootView.findViewById(R.id.btn_comma)
         btnSpace = rootView.findViewById(R.id.btn_space)
         btnPeriod = rootView.findViewById(R.id.btn_period)
@@ -143,37 +299,96 @@ class BurmeseKeyboardService : InputMethodService() {
         keySemi = rootView.findViewById(R.id.key_semi)
         keyDot = rootView.findViewById(R.id.key_dot)
 
+        initPopupWindow()
+
         modeBadge.setOnClickListener {
             performKeyHaptic(it)
             cycleLanguageMode()
         }
 
-        val globeBtn = rootView.findViewById<ImageButton>(R.id.btn_globe)
-        globeBtn.setOnClickListener {
+        btnGlobe.setOnClickListener {
             performKeyHaptic(it)
             cycleLanguageMode()
         }
-        globeBtn.setOnLongClickListener {
+        btnGlobe.setOnLongClickListener {
             performKeyHaptic(it)
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.showInputMethodPicker()
             true
         }
 
+        btnEmojiPanel.setOnClickListener {
+            performKeyHaptic(it)
+            togglePanel(if (activePanel == ActivePanel.EMOJI) ActivePanel.KEYS else ActivePanel.EMOJI)
+        }
+        btnEmojiClose.setOnClickListener {
+            performKeyHaptic(it)
+            togglePanel(ActivePanel.KEYS)
+        }
+        btnEmojiBackspace.setOnClickListener {
+            performKeyHaptic(it)
+            handleBackspace(fromRepeat = false)
+        }
+
+        btnClipboardPanel.setOnClickListener {
+            performKeyHaptic(it)
+            captureCurrentPrimaryClip()
+            togglePanel(if (activePanel == ActivePanel.CLIPBOARD) ActivePanel.KEYS else ActivePanel.CLIPBOARD)
+        }
+        btnClipClose.setOnClickListener {
+            performKeyHaptic(it)
+            togglePanel(ActivePanel.KEYS)
+        }
+        btnClipClear.setOnClickListener {
+            performKeyHaptic(it)
+            clipboardStore.clearUnpinned()
+            renderClipboardList()
+        }
+
+        btnVoiceInput.setOnClickListener {
+            performKeyHaptic(it)
+            launchVoiceInput()
+        }
+
+        btnOneHanded.setOnClickListener {
+            performKeyHaptic(it)
+            val next = when (oneHandedMode) {
+                "off" -> "right"
+                "right" -> "left"
+                else -> "off"
+            }
+            setOneHandedMode(next)
+        }
+        btnExpandFromLeft.setOnClickListener {
+            performKeyHaptic(it)
+            setOneHandedMode("off")
+        }
+        btnExpandFromRight.setOnClickListener {
+            performKeyHaptic(it)
+            setOneHandedMode("off")
+        }
+        btnSwitchToLeft.setOnClickListener {
+            performKeyHaptic(it)
+            setOneHandedMode("left")
+        }
+        btnSwitchToRight.setOnClickListener {
+            performKeyHaptic(it)
+            setOneHandedMode("right")
+        }
+
         btnSymbols.setOnClickListener {
             performKeyHaptic(it)
+            activePanel = ActivePanel.KEYS
             isSymbolMode = !isSymbolMode
             symbolPage = 0
             shiftState = ShiftState.OFF
+            updatePanelVisibility()
             updateModeUi()
         }
 
-        setupBackspaceRepeater()
+        setupBackspaceGestures()
+        setupSpacebarGestures()
 
-        btnSpace.setOnClickListener {
-            performKeyHaptic(it)
-            handleSpace()
-        }
         btnEnter.setOnClickListener {
             performKeyHaptic(it)
             handleEnter()
@@ -186,35 +401,543 @@ class BurmeseKeyboardService : InputMethodService() {
             performKeyHaptic(it)
             onCharacterKey(btnPeriod.text.toString())
         }
+        btnPeriod.setOnLongClickListener {
+            performKeyHaptic(it)
+            onCharacterKey("?")
+            true
+        }
 
         wireLetterKeys()
+        applyVisualSettings()
         updateModeUi()
         updateEnterKey(currentInputEditorInfo)
         updateCandidates()
         return rootView
     }
 
+    private fun initPopupWindow() {
+        val view = layoutInflater.inflate(R.layout.key_popup, null)
+        popupCard = view.findViewById(R.id.popup_card)
+        popupPrimary = view.findViewById(R.id.popup_primary)
+        popupHint = view.findViewById(R.id.popup_hint)
+        keyPopupWindow = PopupWindow(
+            view,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            false
+        ).apply {
+            isTouchable = false
+            isClippingEnabled = false
+        }
+    }
+
+    private fun showKeyPopup(anchor: View, primary: String, hint: String?) {
+        if (!keyPopupEnabled) return
+        val popup = keyPopupWindow ?: return
+        val card = popupCard ?: return
+        val tvPrimary = popupPrimary ?: return
+        val tvHint = popupHint ?: return
+
+        tvPrimary.text = primary
+        tvPrimary.setTextColor(themeColors.popupText)
+        if (!hint.isNullOrEmpty()) {
+            tvHint.text = hint
+            tvHint.setTextColor(themeColors.subText)
+            tvHint.visibility = View.VISIBLE
+        } else {
+            tvHint.visibility = View.GONE
+        }
+
+        card.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(8f)
+            setColor(themeColors.popupBg)
+            setStroke(dp(1f), themeColors.popupBorder)
+        }
+
+        card.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val popupW = card.measuredWidth
+        val popupH = card.measuredHeight
+        val xOff = (anchor.width - popupW) / 2
+        val yOff = -(anchor.height + popupH + dp(6f))
+
+        if (popup.isShowing) {
+            popup.update(anchor, xOff, yOff, -1, -1)
+        } else if (anchor.windowToken != null) {
+            popup.showAsDropDown(anchor, xOff, yOff)
+        }
+    }
+
+    private fun dismissKeyPopup() {
+        try {
+            if (keyPopupWindow?.isShowing == true) {
+                keyPopupWindow?.dismiss()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun setOneHandedMode(newMode: String) {
+        oneHandedMode = newMode
+        prefs.edit().putString(PREF_ONE_HANDED, newMode).apply()
+        applyVisualSettings()
+    }
+
+    private fun applyVisualSettings() {
+        if (!::rootView.isInitialized) return
+        themeColors = ThemePalette.resolve(this, themeKey)
+        val radius = dpF(6f)
+
+        rootBg.setBackgroundColor(themeColors.background)
+        modeBadge.setTextColor(themeColors.badgeText)
+        modeBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(12f)
+            setColor(themeColors.badgeBg)
+        }
+
+        btnOneHanded.setTextColor(themeColors.subText)
+        txtClipTitle.setTextColor(themeColors.letterText)
+
+        for (nm in numberMappings) {
+            rootView.findViewById<TextView>(nm.viewId)?.let { tv ->
+                tv.background = ThemePalette.makeKeyDrawable(
+                    themeColors.letterFace,
+                    themeColors.letterShadow,
+                    themeColors.letterPressed,
+                    radius
+                )
+                tv.setTextColor(themeColors.numberText)
+            }
+        }
+
+        for (m in keyMappings) {
+            rootView.findViewById<TextView>(m.viewId)?.let { tv ->
+                tv.background = ThemePalette.makeKeyDrawable(
+                    themeColors.letterFace,
+                    themeColors.letterShadow,
+                    themeColors.letterPressed,
+                    radius
+                )
+                tv.setTextColor(themeColors.letterText)
+            }
+        }
+
+        btnSpace.background = ThemePalette.makeKeyDrawable(
+            themeColors.letterFace,
+            themeColors.letterShadow,
+            themeColors.letterPressed,
+            radius
+        )
+        btnSpace.setTextColor(themeColors.subText)
+
+        val modViews = listOf(
+            btnBackspace, btnSymbols, btnComma, btnPeriod,
+            btnEmojiClose, btnEmojiBackspace,
+            btnExpandFromLeft, btnSwitchToLeft, btnExpandFromRight, btnSwitchToRight
+        )
+        for (v in modViews) {
+            v.background = ThemePalette.makeKeyDrawable(
+                themeColors.modifierFace,
+                themeColors.modifierShadow,
+                themeColors.modifierPressed,
+                radius
+            )
+            v.setTextColor(themeColors.modifierText)
+        }
+
+        btnGlobe.background = ThemePalette.makeKeyDrawable(
+            themeColors.modifierFace,
+            themeColors.modifierShadow,
+            themeColors.modifierPressed,
+            radius
+        )
+        btnGlobe.setColorFilter(themeColors.modifierText)
+
+        btnEnter.background = ThemePalette.makeKeyDrawable(
+            themeColors.actionFace,
+            themeColors.actionShadow,
+            themeColors.actionPressed,
+            radius
+        )
+        btnEnter.setTextColor(themeColors.actionText)
+
+        val rowHeightDp = when (heightKey) {
+            "compact" -> 39f
+            "tall" -> 53f
+            else -> 46f
+        }
+        val numHeightDp = when (heightKey) {
+            "compact" -> 33f
+            "tall" -> 43f
+            else -> 38f
+        }
+        val rowPx = dp(rowHeightDp)
+        val numPx = dp(numHeightDp)
+        rowNumbers.layoutParams = rowNumbers.layoutParams.apply { height = numPx }
+        for (row in listOf(row1, row2, row3, rowBottom)) {
+            row.layoutParams = row.layoutParams.apply { height = rowPx }
+        }
+
+        railLeft.visibility = if (oneHandedMode == "right") View.VISIBLE else View.GONE
+        railRight.visibility = if (oneHandedMode == "left") View.VISIBLE else View.GONE
+
+        updateShiftVisual()
+    }
+
+    private fun togglePanel(target: ActivePanel) {
+        activePanel = target
+        updatePanelVisibility()
+        if (target == ActivePanel.EMOJI) {
+            renderEmojiTabs()
+            renderEmojiGrid()
+        } else if (target == ActivePanel.CLIPBOARD) {
+            renderClipboardList()
+        }
+    }
+
+    private fun updatePanelVisibility() {
+        keysContainer.visibility = if (activePanel == ActivePanel.KEYS) View.VISIBLE else View.GONE
+        emojiPanel.visibility = if (activePanel == ActivePanel.EMOJI) View.VISIBLE else View.GONE
+        clipboardPanel.visibility = if (activePanel == ActivePanel.CLIPBOARD) View.VISIBLE else View.GONE
+    }
+
+    private fun getRecentEmojis(): List<String> {
+        val raw = prefs.getString(PREF_RECENT_EMOJIS, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").filter { it.isNotBlank() }
+    }
+
+    private fun recordRecentEmoji(emoji: String) {
+        val current = getRecentEmojis().toMutableList()
+        current.remove(emoji)
+        current.add(0, emoji)
+        val trimmed = current.take(28).joinToString(",")
+        prefs.edit().putString(PREF_RECENT_EMOJIS, trimmed).apply()
+    }
+
+    private fun renderEmojiTabs() {
+        emojiTabs.removeAllViews()
+        val tabLabels = listOf("🕒") + EmojiData.categories.map { it.label }
+        tabLabels.forEachIndexed { idx, label ->
+            val tab = TextView(this).apply {
+                text = label
+                textSize = 17f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginEnd = dp(2f)
+                }
+                if (idx == selectedEmojiTab) {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dpF(8f)
+                        setColor(themeColors.badgeBg)
+                    }
+                }
+                setOnClickListener {
+                    performKeyHaptic(it)
+                    selectedEmojiTab = idx
+                    renderEmojiTabs()
+                    renderEmojiGrid()
+                }
+            }
+            emojiTabs.addView(tab)
+        }
+    }
+
+    private fun renderEmojiGrid() {
+        emojiGrid.removeAllViews()
+        val emojis = if (selectedEmojiTab == 0) {
+            val recent = getRecentEmojis()
+            if (recent.isEmpty()) EmojiData.categories.first().emojis.take(14) else recent
+        } else {
+            EmojiData.categories.getOrNull(selectedEmojiTab - 1)?.emojis.orEmpty()
+        }
+
+        val cols = 7
+        val rows = emojis.chunked(cols)
+        for (rowList in rows) {
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(42f)
+                )
+            }
+            for (i in 0 until cols) {
+                val emoji = rowList.getOrNull(i)
+                val cell = TextView(this).apply {
+                    text = emoji ?: ""
+                    textSize = 22f
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    if (emoji != null) {
+                        setOnClickListener {
+                            performKeyHaptic(it)
+                            commitEmoji(emoji)
+                        }
+                    }
+                }
+                rowLayout.addView(cell)
+            }
+            emojiGrid.addView(rowLayout)
+        }
+    }
+
+    private fun commitEmoji(emoji: String) {
+        val ic = currentInputConnection ?: return
+        commitComposingIfNeeded()
+        clearUndoState()
+        ic.commitText(emoji, 1)
+        recordRecentEmoji(emoji)
+    }
+
+    private fun renderClipboardList() {
+        clipboardList.removeAllViews()
+        val items = clipboardStore.getItems()
+        if (items.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "Clipboard is empty. Copy text to see it here."
+                textSize = 13f
+                setTextColor(themeColors.subText)
+                setPadding(dp(12f), dp(24f), dp(12f), dp(24f))
+                gravity = Gravity.CENTER
+            }
+            clipboardList.addView(empty)
+            return
+        }
+
+        for (item in items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = ThemePalette.makePillDrawable(
+                    themeColors.chipBg,
+                    themeColors.chipPressed,
+                    themeColors.chipBorder,
+                    dpF(10f)
+                )
+                setPadding(dp(10f), dp(8f), dp(8f), dp(8f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(6f)
+                }
+            }
+
+            val textTv = TextView(this).apply {
+                text = if (item.pinned) "📌 ${item.text}" else item.text
+                textSize = 13.5f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(themeColors.chipText)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    performKeyHaptic(it)
+                    pasteText(item.text)
+                }
+            }
+            row.addView(textTv)
+
+            if (ZawgyiConverter.isLikelyZawgyi(item.text)) {
+                val zgBtn = TextView(this).apply {
+                    text = "Z→U"
+                    textSize = 11f
+                    setTextColor(themeColors.badgeText)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dpF(8f)
+                        setColor(themeColors.badgeBg)
+                    }
+                    setPadding(dp(8f), dp(5f), dp(8f), dp(5f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginStart = dp(6f)
+                    }
+                    setOnClickListener {
+                        performKeyHaptic(it)
+                        pasteText(ZawgyiConverter.zg2uni(item.text))
+                    }
+                }
+                row.addView(zgBtn)
+            }
+
+            val pinBtn = TextView(this).apply {
+                text = if (item.pinned) "★" else "☆"
+                textSize = 16f
+                setTextColor(themeColors.subText)
+                setPadding(dp(8f), dp(4f), dp(6f), dp(4f))
+                setOnClickListener {
+                    performKeyHaptic(it)
+                    clipboardStore.togglePin(item.text)
+                    renderClipboardList()
+                }
+            }
+            row.addView(pinBtn)
+
+            val delBtn = TextView(this).apply {
+                text = "✕"
+                textSize = 14f
+                setTextColor(themeColors.subText)
+                setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
+                setOnClickListener {
+                    performKeyHaptic(it)
+                    clipboardStore.deleteItem(item.text)
+                    renderClipboardList()
+                }
+            }
+            row.addView(delBtn)
+
+            clipboardList.addView(row)
+        }
+    }
+
+    private fun pasteText(text: String) {
+        val ic = currentInputConnection ?: return
+        commitComposingIfNeeded()
+        clearUndoState()
+        ic.commitText(text, 1)
+        togglePanel(ActivePanel.KEYS)
+    }
+
+    private fun launchVoiceInput() {
+        commitComposingIfNeeded()
+        clearUndoState()
+        val lang = if (mode == KeyboardMode.ENGLISH) "en-US" else "my-MM"
+        val intent = Intent(this, VoiceInputActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(VoiceInputActivity.EXTRA_LANG, lang)
+        }
+        startActivity(intent)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    private fun setupBackspaceRepeater() {
+    private fun setupSpacebarGestures() {
+        val touchSlopPx = dpF(10f)
+        val stepPx = dpF(16f)
+        var downX = 0f
+        var lastStepX = 0f
+        var isDraggingCursor = false
+
+        btnSpace.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    downX = event.rawX
+                    lastStepX = event.rawX
+                    isDraggingCursor = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val totalDx = event.rawX - downX
+                    if (!isDraggingCursor && abs(totalDx) > touchSlopPx) {
+                        isDraggingCursor = true
+                        commitComposingIfNeeded()
+                        clearUndoState()
+                        lastStepX = event.rawX
+                    }
+                    if (isDraggingCursor) {
+                        val delta = event.rawX - lastStepX
+                        if (abs(delta) >= stepPx) {
+                            val steps = (delta / stepPx).toInt()
+                            val keyCode = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                            for (i in 0 until abs(steps)) {
+                                sendDownUpKeyEvents(keyCode)
+                            }
+                            if (hapticEnabled) {
+                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            lastStepX += steps * stepPx
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    if (!isDraggingCursor) {
+                        performKeyHaptic(v)
+                        handleSpace()
+                    }
+                    isDraggingCursor = false
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    isDraggingCursor = false
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupBackspaceGestures() {
+        val swipeLeftThreshold = dpF(28f)
+        var downX = 0f
+
         btnBackspace.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
+                    downX = event.rawX
                     performKeyHaptic(v)
                     isBackspaceHeld = true
+                    isWordDeleteHeld = false
                     handleBackspace(fromRepeat = false)
-                    repeatHandler.removeCallbacks(backspaceRepeatRunnable)
-                    repeatHandler.postDelayed(backspaceRepeatRunnable, 380L)
+                    handler.removeCallbacks(backspaceRepeatRunnable)
+                    handler.removeCallbacks(wordDeleteRepeatRunnable)
+                    handler.postDelayed(backspaceRepeatRunnable, 380L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!isWordDeleteHeld && (event.rawX - downX) < -swipeLeftThreshold) {
+                        isWordDeleteHeld = true
+                        handler.removeCallbacks(backspaceRepeatRunnable)
+                        deleteWordBeforeCursor()
+                        handler.postDelayed(wordDeleteRepeatRunnable, 180L)
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.isPressed = false
                     isBackspaceHeld = false
-                    repeatHandler.removeCallbacks(backspaceRepeatRunnable)
+                    isWordDeleteHeld = false
+                    handler.removeCallbacks(backspaceRepeatRunnable)
+                    handler.removeCallbacks(wordDeleteRepeatRunnable)
                     true
                 }
                 else -> false
             }
+        }
+    }
+
+    private fun deleteWordBeforeCursor() {
+        val ic = currentInputConnection ?: return
+        if (composingBuffer.isNotEmpty()) {
+            composingBuffer.clear()
+            ic.setComposingText("", 0)
+            updateCandidates()
+            return
+        }
+        val before = ic.getTextBeforeCursor(40, 0)?.toString() ?: ""
+        if (before.isEmpty()) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            return
+        }
+        var idx = before.length
+        while (idx > 0 && before[idx - 1].isWhitespace()) idx--
+        while (idx > 0 && !before[idx - 1].isWhitespace()) idx--
+        val deleteCount = (before.length - idx).coerceAtLeast(1)
+        ic.deleteSurroundingText(deleteCount, 0)
+        if (hapticEnabled && ::btnBackspace.isInitialized) {
+            btnBackspace.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
     }
 
@@ -234,18 +957,38 @@ class BurmeseKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        val prevTheme = if (::themeColors.isInitialized) themeKey else ""
+        val prevHeight = heightKey
+        val prevOneHanded = oneHandedMode
         loadPreferences()
         isPasswordInput = isPasswordType(info)
         isSymbolMode = false
         symbolPage = 0
+        activePanel = ActivePanel.KEYS
         shiftState = ShiftState.OFF
         clearUndoState()
         if (isPasswordInput && mode == KeyboardMode.MYANGLISH) {
             mode = KeyboardMode.ENGLISH
         }
+
+        // Refresh shortcuts in case user edited them in MainActivity
+        serviceScope.launch(Dispatchers.IO) {
+            learningRepo.refreshShortcuts()
+        }
+
         if (::rootView.isInitialized) {
+            updatePanelVisibility()
+            if (prevTheme != themeKey || prevHeight != heightKey || prevOneHanded != oneHandedMode) {
+                applyVisualSettings()
+            }
             updateModeUi()
             updateEnterKey(info)
+
+            val pendingVoice = PendingVoiceResult.text
+            if (!pendingVoice.isNullOrEmpty()) {
+                PendingVoiceResult.text = null
+                currentInputConnection?.commitText("$pendingVoice ", 1)
+            }
             updateCandidates()
         }
     }
@@ -286,6 +1029,8 @@ class BurmeseKeyboardService : InputMethodService() {
     private fun cycleLanguageMode() {
         commitComposingIfNeeded()
         clearUndoState()
+        activePanel = ActivePanel.KEYS
+        updatePanelVisibility()
         isSymbolMode = false
         symbolPage = 0
         shiftState = ShiftState.OFF
@@ -304,8 +1049,8 @@ class BurmeseKeyboardService : InputMethodService() {
 
         modeBadge.text = when (mode) {
             KeyboardMode.MYANGLISH -> "MYANGLISH"
-            KeyboardMode.MYANMAR_UNICODE -> "MY (UNICODE)"
-            KeyboardMode.ENGLISH -> "EN (QWERTY)"
+            KeyboardMode.MYANMAR_UNICODE -> "MY (UNI)"
+            KeyboardMode.ENGLISH -> "EN"
         }
         btnSymbols.text = when {
             isSymbolMode && mode == KeyboardMode.MYANMAR_UNICODE -> "ကခ"
@@ -342,10 +1087,17 @@ class BurmeseKeyboardService : InputMethodService() {
     }
 
     private fun updateShiftVisual() {
+        if (!::themeColors.isInitialized) return
+        val radius = dpF(6f)
         if (isSymbolMode) {
             btnShift.text = if (symbolPage == 0) "=\\<" else "?123"
-            btnShift.setBackgroundResource(R.drawable.key_bg_modifier)
-            btnShift.setTextColor(Color.parseColor("#1E293B"))
+            btnShift.background = ThemePalette.makeKeyDrawable(
+                themeColors.modifierFace,
+                themeColors.modifierShadow,
+                themeColors.modifierPressed,
+                radius
+            )
+            btnShift.setTextColor(themeColors.modifierText)
             btnShift.textSize = 13f
             return
         }
@@ -354,18 +1106,33 @@ class BurmeseKeyboardService : InputMethodService() {
         when (shiftState) {
             ShiftState.OFF -> {
                 btnShift.text = "⇧"
-                btnShift.setBackgroundResource(R.drawable.key_bg_modifier)
-                btnShift.setTextColor(Color.parseColor("#1E293B"))
+                btnShift.background = ThemePalette.makeKeyDrawable(
+                    themeColors.modifierFace,
+                    themeColors.modifierShadow,
+                    themeColors.modifierPressed,
+                    radius
+                )
+                btnShift.setTextColor(themeColors.modifierText)
             }
             ShiftState.SHIFTED -> {
                 btnShift.text = "⇧"
-                btnShift.setBackgroundResource(R.drawable.key_bg_action)
-                btnShift.setTextColor(Color.WHITE)
+                btnShift.background = ThemePalette.makeKeyDrawable(
+                    themeColors.actionFace,
+                    themeColors.actionShadow,
+                    themeColors.actionPressed,
+                    radius
+                )
+                btnShift.setTextColor(themeColors.actionText)
             }
             ShiftState.CAPS_LOCK -> {
                 btnShift.text = "⇪"
-                btnShift.setBackgroundResource(R.drawable.key_bg_action)
-                btnShift.setTextColor(Color.WHITE)
+                btnShift.background = ThemePalette.makeKeyDrawable(
+                    themeColors.actionFace,
+                    themeColors.actionShadow,
+                    themeColors.actionPressed,
+                    radius
+                )
+                btnShift.setTextColor(themeColors.actionText)
             }
         }
     }
@@ -538,6 +1305,12 @@ class BurmeseKeyboardService : InputMethodService() {
         val mappingCounts = learningRepo.cachedMappings[cleanRoman].orEmpty()
 
         val merged = LinkedHashMap<String, PhoneticCandidate>()
+
+        // Highest priority: exact personal custom shortcut
+        learningRepo.cachedShortcuts[raw.trim().lowercase()]?.let { expansion ->
+            merged[expansion] = PhoneticCandidate(expansion, "Shortcut", 150)
+        }
+
         for (cand in base) {
             val uBoost = (unigramCounts[cand.text] ?: 0) * 3
             val bBoost = (bigramCounts[cand.text] ?: 0) * 5
@@ -549,7 +1322,6 @@ class BurmeseKeyboardService : InputMethodService() {
             merged[cand.text] = cand.copy(score = totalScore)
         }
 
-        // Inject previously learned personal mapping if not already in base candidates
         for ((myText, count) in mappingCounts) {
             if (!merged.containsKey(myText)) {
                 merged[myText] = PhoneticCandidate(
@@ -575,11 +1347,18 @@ class BurmeseKeyboardService : InputMethodService() {
     private fun updateCandidates() {
         if (!::candidateContainer.isInitialized) return
         candidateContainer.removeAllViews()
-        if (isPasswordInput) return
+        if (isPasswordInput) {
+            toolbarActions.visibility = View.GONE
+            return
+        }
 
-        if (composingBuffer.isNotEmpty() && mode == KeyboardMode.MYANGLISH) {
+        val isComposingMyanglish = composingBuffer.isNotEmpty() && mode == KeyboardMode.MYANGLISH
+        toolbarActions.visibility = if (isComposingMyanglish) View.GONE else View.VISIBLE
+
+        if (isComposingMyanglish) {
             val raw = composingBuffer.toString()
             val candidates = getRankedCandidates(raw)
+            val emojiAdded = LinkedHashSet<String>()
             for (candidate in candidates) {
                 val displayLabel = if (candidate.note == "Keep English") {
                     "EN: ${candidate.text}"
@@ -595,6 +1374,16 @@ class BurmeseKeyboardService : InputMethodService() {
                         allowUndo = true
                     )
                 }
+                if (emojiAdded.isEmpty() && candidate.note != "Keep English") {
+                    EmojiData.suggestForText(candidate.text).forEach { emojiAdded.add(it) }
+                }
+            }
+            EmojiData.suggestForText(raw).forEach { emojiAdded.add(it) }
+            emojiAdded.take(2).forEach { emoji ->
+                addSuggestionChip(emoji) {
+                    commitComposingIfNeeded()
+                    commitEmoji(emoji)
+                }
             }
         } else {
             val nextWords = BigramPredictor.predictNext(
@@ -609,6 +1398,13 @@ class BurmeseKeyboardService : InputMethodService() {
                     commitWordWithLearning(word, appendSpace = appendSpace)
                 }
             }
+            if (lastCommittedWord.isNotEmpty()) {
+                EmojiData.suggestForText(lastCommittedWord).take(2).forEach { emoji ->
+                    addSuggestionChip(emoji) {
+                        commitEmoji(emoji)
+                    }
+                }
+            }
         }
     }
 
@@ -616,14 +1412,19 @@ class BurmeseKeyboardService : InputMethodService() {
         val chip = TextView(this).apply {
             text = label
             textSize = 14f
-            setTextColor(Color.parseColor("#1E293B"))
-            setBackgroundResource(R.drawable.chip_bg)
-            setPadding(28, 10, 28, 10)
+            setTextColor(themeColors.chipText)
+            background = ThemePalette.makePillDrawable(
+                themeColors.chipBg,
+                themeColors.chipPressed,
+                themeColors.chipBorder,
+                dpF(16f)
+            )
+            setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
             val params = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginEnd = 8
+                marginEnd = dp(4f)
             }
             layoutParams = params
             setOnClickListener {
@@ -640,7 +1441,9 @@ class BurmeseKeyboardService : InputMethodService() {
         val myNormal: String,
         val myShift: String,
         val symPage1: String,
-        val symPage2: String
+        val symPage2: String,
+        val enLong: String,
+        val myLong: String
     )
 
     private data class NumberKeyMapping(
@@ -663,34 +1466,34 @@ class BurmeseKeyboardService : InputMethodService() {
     )
 
     private val keyMappings = listOf(
-        KeyMapping(R.id.key_q, "q", "ဆ", "ဈ", "@", "ဋ"),
-        KeyMapping(R.id.key_w, "w", "တ", "ဝ", "#", "ဍ"),
-        KeyMapping(R.id.key_e, "e", "န", "ဣ", "$", "ဎ"),
-        KeyMapping(R.id.key_r, "r", "မ", "၎", "_", "ဧ"),
-        KeyMapping(R.id.key_t, "t", "အ", "ဤ", "&", "ဩ"),
-        KeyMapping(R.id.key_y, "y", "ပ", "၌", "-", "ဪ"),
-        KeyMapping(R.id.key_u, "u", "က", "ဥ", "+", "၌"),
-        KeyMapping(R.id.key_i, "i", "င", "၍", "(", "၍"),
-        KeyMapping(R.id.key_o, "o", "သ", "ဿ", ")", "၎"),
-        KeyMapping(R.id.key_p, "p", "စ", "ဏ", "/", "ဿ"),
-        KeyMapping(R.id.key_a, "a", "ေ", "ဗ", "*", "€"),
-        KeyMapping(R.id.key_s, "s", "ျ", "ှ", "\"", "£"),
-        KeyMapping(R.id.key_d, "d", "ိ", "ီ", "'", "¥"),
-        KeyMapping(R.id.key_f, "f", "်", "္", ":", "°"),
-        KeyMapping(R.id.key_g, "g", "ါ", "ွ", ";", "•"),
-        KeyMapping(R.id.key_h, "h", "့", "ံ", "!", "|"),
-        KeyMapping(R.id.key_j, "j", "ြ", "ဲ", "?", "÷"),
-        KeyMapping(R.id.key_k, "k", "ု", "ဒ", "~", "×"),
-        KeyMapping(R.id.key_l, "l", "ူ", "ဓ", "\\", "§"),
-        KeyMapping(R.id.key_semi, ";", "း", "ဂ", "=", "¶"),
-        KeyMapping(R.id.key_z, "z", "ဖ", "ဇ", "%", "၏"),
-        KeyMapping(R.id.key_x, "x", "ထ", "ဌ", "^", "၊"),
-        KeyMapping(R.id.key_c, "c", "ခ", "ဃ", "[", "။"),
-        KeyMapping(R.id.key_v, "v", "လ", "ဠ", "]", "ဦ"),
-        KeyMapping(R.id.key_b, "b", "ဘ", "ဦ", "{", "ဥ"),
-        KeyMapping(R.id.key_n, "n", "ည", "ဉ", "}", "ဤ"),
-        KeyMapping(R.id.key_m, "m", "ာ", "ရ", "<", "ဣ"),
-        KeyMapping(R.id.key_dot, ".", "ယ", "၏", ">", "…")
+        KeyMapping(R.id.key_q, "q", "ဆ", "ဈ", "@", "ဋ", "1", "၁"),
+        KeyMapping(R.id.key_w, "w", "တ", "ဝ", "#", "ဍ", "2", "၂"),
+        KeyMapping(R.id.key_e, "e", "န", "ဣ", "$", "ဎ", "3", "၃"),
+        KeyMapping(R.id.key_r, "r", "မ", "၎", "_", "ဧ", "4", "၄"),
+        KeyMapping(R.id.key_t, "t", "အ", "ဤ", "&", "ဩ", "5", "၅"),
+        KeyMapping(R.id.key_y, "y", "ပ", "၌", "-", "ဪ", "6", "၆"),
+        KeyMapping(R.id.key_u, "u", "က", "ဥ", "+", "၌", "7", "၇"),
+        KeyMapping(R.id.key_i, "i", "င", "၍", "(", "၍", "8", "၈"),
+        KeyMapping(R.id.key_o, "o", "သ", "ဿ", ")", "၎", "9", "၉"),
+        KeyMapping(R.id.key_p, "p", "စ", "ဏ", "/", "ဿ", "0", "၀"),
+        KeyMapping(R.id.key_a, "a", "ေ", "ဗ", "*", "€", "@", "ဗ"),
+        KeyMapping(R.id.key_s, "s", "ျ", "ှ", "\"", "£", "#", "ှ"),
+        KeyMapping(R.id.key_d, "d", "ိ", "ီ", "'", "¥", "$", "ီ"),
+        KeyMapping(R.id.key_f, "f", "်", "္", ":", "°", "_", "္"),
+        KeyMapping(R.id.key_g, "g", "ါ", "ွ", ";", "•", "&", "ွ"),
+        KeyMapping(R.id.key_h, "h", "့", "ံ", "!", "|", "-", "ံ"),
+        KeyMapping(R.id.key_j, "j", "ြ", "ဲ", "?", "÷", "+", "ဲ"),
+        KeyMapping(R.id.key_k, "k", "ု", "ဒ", "~", "×", "(", "ဒ"),
+        KeyMapping(R.id.key_l, "l", "ူ", "ဓ", "\\", "§", ")", "ဓ"),
+        KeyMapping(R.id.key_semi, ";", "း", "ဂ", "=", "¶", ":", "ဂ"),
+        KeyMapping(R.id.key_z, "z", "ဖ", "ဇ", "%", "၏", "*", "ဇ"),
+        KeyMapping(R.id.key_x, "x", "ထ", "ဌ", "^", "၊", "\"", "ဌ"),
+        KeyMapping(R.id.key_c, "c", "ခ", "ဃ", "[", "။", "'", "ဃ"),
+        KeyMapping(R.id.key_v, "v", "လ", "ဠ", "]", "ဦ", ":", "ဠ"),
+        KeyMapping(R.id.key_b, "b", "ဘ", "ဦ", "{", "ဥ", ";", "ဦ"),
+        KeyMapping(R.id.key_n, "n", "ည", "ဉ", "}", "ဤ", "!", "ဉ"),
+        KeyMapping(R.id.key_m, "m", "ာ", "ရ", "<", "ဣ", "?", "ရ"),
+        KeyMapping(R.id.key_dot, ".", "ယ", "၏", ">", "…", "/", "၏")
     )
 
     private fun refreshKeyLabels() {
@@ -711,6 +1514,79 @@ class BurmeseKeyboardService : InputMethodService() {
                     KeyboardMode.MYANMAR_UNICODE -> if (isShifted) m.myShift else m.myNormal
                     KeyboardMode.ENGLISH, KeyboardMode.MYANGLISH -> if (isShifted) m.en.uppercase() else m.en
                 }
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachKeyTouchHandler(
+        tv: TextView,
+        primaryProvider: () -> String,
+        longPressProvider: () -> String?,
+        onEmit: (String, Boolean) -> Unit
+    ) {
+        val cancelSlop = dpF(28f)
+        var longTriggered = false
+        var cancelled = false
+        var longRunnable: Runnable? = null
+
+        tv.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    longTriggered = false
+                    cancelled = false
+                    performKeyHaptic(v)
+                    val primary = primaryProvider()
+                    val alt = longPressProvider()
+                    showKeyPopup(v, primary, alt)
+
+                    if (!alt.isNullOrEmpty()) {
+                        val r = Runnable {
+                            if (!cancelled && v.isPressed) {
+                                longTriggered = true
+                                performKeyHaptic(v)
+                                showKeyPopup(v, alt, null)
+                            }
+                        }
+                        longRunnable = r
+                        handler.postDelayed(r, 420L)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val outOfBounds = event.x < -cancelSlop || event.x > v.width + cancelSlop ||
+                        event.y < -cancelSlop || event.y > v.height + cancelSlop
+                    if (outOfBounds && !cancelled) {
+                        cancelled = true
+                        v.isPressed = false
+                        longRunnable?.let { handler.removeCallbacks(it) }
+                        dismissKeyPopup()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    longRunnable?.let { handler.removeCallbacks(it) }
+                    dismissKeyPopup()
+                    if (!cancelled) {
+                        val out = if (longTriggered) {
+                            longPressProvider() ?: primaryProvider()
+                        } else {
+                            primaryProvider()
+                        }
+                        onEmit(out, longTriggered)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    cancelled = true
+                    v.isPressed = false
+                    longRunnable?.let { handler.removeCallbacks(it) }
+                    dismissKeyPopup()
+                    true
+                }
+                else -> false
             }
         }
     }
@@ -739,32 +1615,48 @@ class BurmeseKeyboardService : InputMethodService() {
         }
 
         for (nm in numberMappings) {
-            rootView.findViewById<TextView>(nm.viewId)?.setOnClickListener { tv ->
-                performKeyHaptic(tv)
-                val label = (tv as TextView).text.toString()
-                onCharacterKey(label)
-            }
+            val tv = rootView.findViewById<TextView>(nm.viewId) ?: continue
+            attachKeyTouchHandler(
+                tv = tv,
+                primaryProvider = { tv.text.toString() },
+                longPressProvider = { null },
+                onEmit = { out, _ -> onCharacterKey(out) }
+            )
         }
 
         for (m in keyMappings) {
-            rootView.findViewById<TextView>(m.viewId)?.setOnClickListener { tv ->
-                performKeyHaptic(tv)
-                val isShifted = shiftState != ShiftState.OFF
-                val out = if (isSymbolMode) {
-                    if (symbolPage == 0) m.symPage1 else m.symPage2
-                } else {
-                    when (mode) {
-                        KeyboardMode.MYANMAR_UNICODE -> if (isShifted) m.myShift else m.myNormal
-                        KeyboardMode.ENGLISH, KeyboardMode.MYANGLISH -> if (isShifted) m.en.uppercase() else m.en
+            val tv = rootView.findViewById<TextView>(m.viewId) ?: continue
+            attachKeyTouchHandler(
+                tv = tv,
+                primaryProvider = {
+                    val isShifted = shiftState != ShiftState.OFF
+                    if (isSymbolMode) {
+                        if (symbolPage == 0) m.symPage1 else m.symPage2
+                    } else {
+                        when (mode) {
+                            KeyboardMode.MYANMAR_UNICODE -> if (isShifted) m.myShift else m.myNormal
+                            KeyboardMode.ENGLISH, KeyboardMode.MYANGLISH -> if (isShifted) m.en.uppercase() else m.en
+                        }
+                    }
+                },
+                longPressProvider = {
+                    if (isSymbolMode) {
+                        null
+                    } else if (mode == KeyboardMode.MYANMAR_UNICODE) {
+                        m.myLong
+                    } else {
+                        m.enLong
+                    }
+                },
+                onEmit = { out, wasLongPress ->
+                    onCharacterKey(out)
+                    if (!wasLongPress && !isSymbolMode && shiftState == ShiftState.SHIFTED) {
+                        shiftState = ShiftState.OFF
+                        updateShiftVisual()
+                        refreshKeyLabels()
                     }
                 }
-                onCharacterKey(out)
-                if (!isSymbolMode && shiftState == ShiftState.SHIFTED) {
-                    shiftState = ShiftState.OFF
-                    updateShiftVisual()
-                    refreshKeyLabels()
-                }
-            }
+            )
         }
         refreshKeyLabels()
     }
