@@ -1,0 +1,86 @@
+<Window x:Class="MyanKey.Desktop.UI.DesktopKeyboardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Width="860"
+        SizeToContent="Height"
+        ResizeMode="NoResize">
+    <Border x:Name="OuterBorder"
+            Background="#EDF3FA"
+            BorderBrush="#B6C7DC"
+            BorderThickness="1.5"
+            CornerRadius="12"
+            Padding="10,8,10,10"
+            Margin="8">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.22" Color="#0B1F3A" />
+        </Border.Effect>
+
+        <StackPanel Orientation="Vertical">
+            <!-- Draggable Header Strip -->
+            <Grid Margin="2,0,2,8" MouseLeftButtonDown="Header_MouseLeftButtonDown" Cursor="SizeAll">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="/Assets/myankey.png" Width="22" Height="22" Margin="0,0,8,0" />
+                    <TextBlock x:Name="TxtTitle" Text="MyanKey Desktop Layout" FontWeight="Bold" FontSize="13" Foreground="#0B1F3A" VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <Button x:Name="BtnModeCycle"
+                            Content="MYANGLISH"
+                            Padding="10,3"
+                            FontSize="11.5"
+                            FontWeight="Bold"
+                            Background="#DCEBFF"
+                            Foreground="#005EEB"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            Click="BtnModeCycle_Click" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Button x:Name="BtnTabRare" Content="မြန်မာ (Special)" Padding="8,3" Margin="3,0" FontSize="11.5" Click="BtnTabRare_Click" Background="#FFFFFF" Foreground="#0B1F3A" BorderBrush="#CFE0F5" />
+                    <Button x:Name="BtnTabEmoji" Content="Emoji" Padding="8,3" Margin="3,0" FontSize="11.5" Click="BtnTabEmoji_Click" Background="#FFFFFF" Foreground="#0B1F3A" BorderBrush="#CFE0F5" />
+                    <Button x:Name="BtnZawgyiClip" Content="Clip Z→U" Padding="8,3" Margin="3,0" FontSize="11.5" Click="BtnZawgyiClip_Click" Background="#FFFFFF" Foreground="#005EEB" BorderBrush="#CFE0F5" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnSettings" Content="Settings" Padding="8,3" Margin="0,0,6,0" FontSize="11.5" Click="BtnSettings_Click" Background="#D7E4F5" Foreground="#0B1F3A" BorderThickness="0" />
+                    <Button Content="✕" Width="26" Height="24" FontSize="12" Click="BtnClose_Click" Background="#D7E4F5" Foreground="#0B1F3A" BorderThickness="0" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Optional Rare Chars / Emoji Quick Strip -->
+            <Border x:Name="QuickStripBorder" Visibility="Collapsed" Background="#FFFFFF" CornerRadius="8" Padding="6" Margin="0,0,0,8" BorderBrush="#CFE0F5" BorderThickness="1">
+                <WrapPanel x:Name="QuickStripPanel" Orientation="Horizontal" />
+            </Border>
+
+            <!-- 4 Physical Desktop Key Rows -->
+            <StackPanel x:Name="RowsContainer" Orientation="Vertical" />
+
+            <!-- Bottom Spacebar Row -->
+            <Grid Margin="0,5,0,0" Height="42">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.2*" />
+                    <ColumnDefinition Width="1.1*" />
+                    <ColumnDefinition Width="5.2*" />
+                    <ColumnDefinition Width="1.2*" />
+                    <ColumnDefinition Width="1.3*" />
+                </Grid.ColumnDefinitions>
+
+                <Button Grid.Column="0" Content="Ctrl+Space" Margin="2" FontSize="11" Background="#D7E4F5" Foreground="#0F294A" BorderThickness="0" Click="BtnModeCycle_Click" />
+                <Button x:Name="BtnCommaBottom" Grid.Column="1" Content="၊ / ," Margin="2" FontSize="13" Background="#D7E4F5" Foreground="#0F294A" BorderThickness="0" Click="BtnCommaBottom_Click" />
+                <Button x:Name="BtnSpaceBottom" Grid.Column="2" Content="Myanglish (Space)" Margin="2" FontSize="13" FontWeight="SemiBold" Background="#FFFFFF" Foreground="#4B668C" BorderBrush="#B6C7DC" BorderThickness="1" Click="BtnSpaceBottom_Click" />
+                <Button x:Name="BtnPeriodBottom" Grid.Column="3" Content="။ / ." Margin="2" FontSize="13" Background="#D7E4F5" Foreground="#0F294A" BorderThickness="0" Click="BtnPeriodBottom_Click" />
+                <Button x:Name="BtnEnterBottom" Grid.Column="4" Content="Enter ↵" Margin="2" FontSize="12.5" FontWeight="Bold" Background="#0066FF" Foreground="#FFFFFF" BorderThickness="0" Click="BtnEnterBottom_Click" />
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>

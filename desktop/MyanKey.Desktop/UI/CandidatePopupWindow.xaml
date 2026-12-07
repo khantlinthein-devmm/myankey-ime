@@ -1,0 +1,40 @@
+<Window x:Class="MyanKey.Desktop.UI.CandidatePopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        SizeToContent="WidthAndHeight"
+        ResizeMode="NoResize">
+    <Border Background="#FFFFFFFF"
+            BorderBrush="#BDD4F2"
+            BorderThickness="1.5"
+            CornerRadius="10"
+            Padding="10,7"
+            Margin="6">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.18" Color="#0B1F3A" />
+        </Border.Effect>
+        <StackPanel Orientation="Vertical">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                <Border Background="#DCEBFF" CornerRadius="6" Padding="7,2" Margin="0,0,8,0">
+                    <TextBlock Text="MYANGLISH" Foreground="#005EEB" FontWeight="Bold" FontSize="10.5" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock x:Name="TxtComposing"
+                           Text=""
+                           Foreground="#0B1F3A"
+                           FontWeight="SemiBold"
+                           FontSize="13.5"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="  (Space / 1–7)"
+                           Foreground="#64748B"
+                           FontSize="11"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+            <WrapPanel x:Name="CandidatePanel" Orientation="Horizontal" MaxWidth="560" />
+        </StackPanel>
+    </Border>
+</Window>
