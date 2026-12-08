@@ -13,6 +13,23 @@ class MyanglishTransliteratorTest {
     }
 
     @Test
+    fun aliasesUseTheSamePreferredSpellingAndMeaning() {
+        val greeting = MyanglishTransliterator.transliterate("mingalabar").first()
+        val entry = MyanglishTransliterator.dictionaryEntry(greeting.text)
+        assertTrue(entry == MyanglishTransliterator.DictionaryEntry("mingalaba", "Hello / Greetings"))
+    }
+
+    @Test
+    fun ambiguousInputKeepsMeaningsForEachBurmeseCandidate() {
+        val entries = MyanglishTransliterator.transliterate("kyaung").associate {
+            it.text to MyanglishTransliterator.dictionaryEntry(it.text)?.englishMeaning
+        }
+        assertTrue(entries["ကျောင်း"] == "School / Monastery")
+        assertTrue(entries["ကြောင်"] == "Cat")
+        assertTrue(entries["ကြောင့်"] == "Because of")
+    }
+
+    @Test
     fun expandedRhymesWork() {
         assertTrue(MyanglishTransliterator.transliterate("mal").any { it.text == "မယ်" })
         assertTrue(MyanglishTransliterator.transliterate("sine").any { it.text == "ဆိုင်" })

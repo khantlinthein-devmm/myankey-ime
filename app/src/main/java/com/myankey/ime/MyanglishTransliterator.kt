@@ -307,6 +307,21 @@ object MyanglishTransliterator {
         merged
     }
 
+    data class DictionaryEntry(val spelling: String, val englishMeaning: String)
+
+    private val entriesByBurmese: Map<String, DictionaryEntry> by lazy {
+        val entries = LinkedHashMap<String, DictionaryEntry>()
+        // The first dictionary spelling is the preferred one. Later aliases remain valid inputs.
+        for ((spelling, candidates) in mergedDictionary) {
+            for ((text, meaning) in candidates) {
+                entries.putIfAbsent(text, DictionaryEntry(spelling, meaning))
+            }
+        }
+        entries
+    }
+
+    fun dictionaryEntry(text: String): DictionaryEntry? = entriesByBurmese[text]
+
     private data class InitialRule(
         val roman: String,
         val consonants: List<String>,

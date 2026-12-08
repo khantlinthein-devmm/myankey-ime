@@ -92,6 +92,25 @@ public static partial class MyanglishTransliterator
         new("h", ["ဟ"], false)
     ];
 
+    public sealed record DictionaryEntry(string Spelling, string EnglishMeaning);
+
+    private static readonly Lazy<Dictionary<string, DictionaryEntry>> EntriesByBurmese = new(() =>
+    {
+        var entries = new Dictionary<string, DictionaryEntry>(StringComparer.Ordinal);
+        // The first dictionary spelling is the preferred one. Later aliases remain valid inputs.
+        foreach (var (spelling, candidates) in MyanglishLexicon.Phrases)
+        {
+            foreach (var (text, meaning) in candidates)
+            {
+                entries.TryAdd(text, new DictionaryEntry(spelling, meaning));
+            }
+        }
+        return entries;
+    });
+
+    public static DictionaryEntry? GetDictionaryEntry(string text) =>
+        EntriesByBurmese.Value.GetValueOrDefault(text);
+
     [GeneratedRegex("[^a-z]")]
     private static partial Regex NonLowerAsciiRegex();
 

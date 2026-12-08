@@ -1765,10 +1765,11 @@ class BurmeseKeyboardService : InputMethodService() {
             val candidates = getRankedCandidates(raw)
             val emojiAdded = LinkedHashSet<String>()
             for (candidate in candidates) {
-                val displayLabel = if (candidate.note == "Keep English") {
-                    "EN: ${candidate.text}"
-                } else {
-                    candidate.text
+                val entry = MyanglishTransliterator.dictionaryEntry(candidate.text)
+                val displayLabel = when {
+                    candidate.note == "Keep English" -> "EN: ${candidate.text}"
+                    entry != null -> "${candidate.text} · ${entry.englishMeaning} · ${entry.spelling}"
+                    else -> candidate.text
                 }
                 addSuggestionChip(displayLabel) {
                     val appendSpace = spaceAfterChipEnabled || candidate.note == "Keep English"

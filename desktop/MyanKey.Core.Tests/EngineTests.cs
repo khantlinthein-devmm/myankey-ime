@@ -13,6 +13,24 @@ public class EngineTests
     }
 
     [Fact]
+    public void AliasesUseTheSamePreferredSpellingAndMeaning()
+    {
+        var greeting = MyanglishTransliterator.Transliterate("mingalabar").First();
+        var entry = MyanglishTransliterator.GetDictionaryEntry(greeting.Text);
+        Assert.Equal(new MyanglishTransliterator.DictionaryEntry("mingalaba", "Hello / Greetings"), entry);
+    }
+
+    [Fact]
+    public void AmbiguousInputKeepsMeaningsForEachBurmeseCandidate()
+    {
+        var entries = MyanglishTransliterator.Transliterate("kyaung").ToDictionary(
+            c => c.Text, c => MyanglishTransliterator.GetDictionaryEntry(c.Text)?.EnglishMeaning);
+        Assert.Equal("School / Monastery", entries["ကျောင်း"]);
+        Assert.Equal("Cat", entries["ကြောင်"]);
+        Assert.Equal("Because of", entries["ကြောင့်"]);
+    }
+
+    [Fact]
     public void HybridMultiSyllableWorks()
     {
         var kaung = MyanglishTransliterator.Transliterate("kaungtalnaw");

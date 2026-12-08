@@ -38,9 +38,13 @@ public partial class CandidatePopupWindow : Window
             var idx = i;
             var cand = candidates[i];
             var isFirst = i == 0;
-            var label = cand.Note == "Keep English"
-                ? $"{i + 1}. EN: {cand.Text}"
-                : $"{i + 1}. {cand.Text}";
+            var entry = MyanglishTransliterator.GetDictionaryEntry(cand.Text);
+            var label = cand.Note switch
+            {
+                "Keep English" => $"{i + 1}. EN: {cand.Text}",
+                _ when entry is not null => $"{i + 1}. {cand.Text} · {entry.EnglishMeaning}\n{entry.Spelling}",
+                _ => $"{i + 1}. {cand.Text}"
+            };
 
             var chip = new Border
             {
