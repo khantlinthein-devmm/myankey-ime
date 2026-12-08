@@ -37,6 +37,8 @@ class SwipeKeyboardContainer @JvmOverloads constructor(
     private var startedOnLetterKey = false
     private var isSwiping = false
     private val tempRect = Rect()
+    private val containerLocation = IntArray(2)
+    private val keyLocation = IntArray(2)
     private val touchSlopPx = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, 22f, resources.displayMetrics
     )
@@ -60,15 +62,15 @@ class SwipeKeyboardContainer @JvmOverloads constructor(
     }
 
     private fun findLetterAt(x: Float, y: Float): Char? {
-        val containerLoc = IntArray(2)
-        getLocationInWindow(containerLoc)
-        val winX = containerLoc[0] + x.toInt()
-        val winY = containerLoc[1] + y.toInt()
+        getLocationInWindow(containerLocation)
+        val winX = containerLocation[0] + x.toInt()
+        val winY = containerLocation[1] + y.toInt()
         for ((tv, provider) in letterKeys) {
-            if (tv.visibility != VISIBLE) continue
-            val loc = IntArray(2)
-            tv.getLocationInWindow(loc)
-            tempRect.set(loc[0], loc[1], loc[0] + tv.width, loc[1] + tv.height)
+            if (!tv.isShown) continue
+            tv.getLocationInWindow(keyLocation)
+            val left = keyLocation[0]
+            val top = keyLocation[1]
+            tempRect.set(left, top, left + tv.width, top + tv.height)
             if (tempRect.contains(winX, winY)) {
                 return provider()
             }
@@ -106,7 +108,7 @@ class SwipeKeyboardContainer @JvmOverloads constructor(
                     val movedToDifferentKey = currentCh != null &&
                         visitedChars.isNotEmpty() &&
                         currentCh != visitedChars.first()
-                    if (movedToDifferentKey || dist > touchSlopPx) {
+                    if (movedToDifferentKey && dist >= touchSlopPx) {
                         isSwiping = true
                         // Cancel the initial key press/popup cleanly
                         val cancelEvent = MotionEvent.obtain(ev).apply {

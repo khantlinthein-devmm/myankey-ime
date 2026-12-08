@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 
@@ -167,7 +168,13 @@ object ThemePalette {
         )
     }
 
-    fun makeKeyDrawable(face: Int, shadow: Int, pressed: Int, radiusPx: Float): Drawable {
+    fun makeKeyDrawable(
+        face: Int,
+        shadow: Int,
+        pressed: Int,
+        radiusPx: Float,
+        horizontalInsetPx: Int
+    ): Drawable {
         val normalShadow = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusPx
@@ -192,10 +199,11 @@ object ThemePalette {
             setLayerInset(0, 0, 2, 0, 0)
         }
 
-        return StateListDrawable().apply {
+        val background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressedLayer)
             addState(intArrayOf(), normalLayer)
         }
+        return InsetDrawable(background, horizontalInsetPx, 0, horizontalInsetPx, 0)
     }
 
     fun makePillDrawable(bg: Int, pressed: Int, border: Int, radiusPx: Float): Drawable {

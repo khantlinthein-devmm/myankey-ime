@@ -27,6 +27,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.PopupWindow
 import android.widget.Space
 import android.widget.TextView
@@ -389,12 +390,12 @@ class BurmeseKeyboardService : InputMethodService() {
 
         modeBadge.setOnClickListener {
             performKeyFeedback(it)
-            cycleLanguageMode()
+            showLanguageMenu(it)
         }
 
         btnGlobe.setOnClickListener {
             performKeyFeedback(it)
-            cycleLanguageMode()
+            showLanguageMenu(it)
         }
         btnGlobe.setOnLongClickListener {
             performKeyFeedback(it)
@@ -644,12 +645,12 @@ class BurmeseKeyboardService : InputMethodService() {
         val radius = dpF(6f)
         if (isEditSelecting) {
             btnEditSelectToggle.background = ThemePalette.makeKeyDrawable(
-                themeColors.actionFace, themeColors.actionShadow, themeColors.actionPressed, radius
+                themeColors.actionFace, themeColors.actionShadow, themeColors.actionPressed, radius, dp(2.5f)
             )
             btnEditSelectToggle.setTextColor(themeColors.actionText)
         } else {
             btnEditSelectToggle.background = ThemePalette.makeKeyDrawable(
-                themeColors.modifierFace, themeColors.modifierShadow, themeColors.modifierPressed, radius
+                themeColors.modifierFace, themeColors.modifierShadow, themeColors.modifierPressed, radius, dp(2.5f)
             )
             btnEditSelectToggle.setTextColor(themeColors.modifierText)
         }
@@ -765,7 +766,7 @@ class BurmeseKeyboardService : InputMethodService() {
                     themeColors.letterFace,
                     themeColors.letterShadow,
                     themeColors.letterPressed,
-                    radius
+                    radius, dp(2.5f)
                 )
                 tv.setTextColor(themeColors.numberText)
             }
@@ -777,7 +778,7 @@ class BurmeseKeyboardService : InputMethodService() {
                     themeColors.letterFace,
                     themeColors.letterShadow,
                     themeColors.letterPressed,
-                    radius
+                    radius, dp(2.5f)
                 )
                 tv.setTextColor(themeColors.letterText)
             }
@@ -791,7 +792,7 @@ class BurmeseKeyboardService : InputMethodService() {
         for (id in numDigitIds) {
             rootView.findViewById<TextView>(id)?.let { tv ->
                 tv.background = ThemePalette.makeKeyDrawable(
-                    themeColors.letterFace, themeColors.letterShadow, themeColors.letterPressed, radius
+                    themeColors.letterFace, themeColors.letterShadow, themeColors.letterPressed, radius, dp(2.5f)
                 )
                 tv.setTextColor(themeColors.letterText)
             }
@@ -801,7 +802,7 @@ class BurmeseKeyboardService : InputMethodService() {
             themeColors.letterFace,
             themeColors.letterShadow,
             themeColors.letterPressed,
-            radius
+            radius, dp(2.5f)
         )
         btnSpace.setTextColor(themeColors.subText)
 
@@ -815,7 +816,7 @@ class BurmeseKeyboardService : InputMethodService() {
                 themeColors.modifierFace,
                 themeColors.modifierShadow,
                 themeColors.modifierPressed,
-                radius
+                radius, dp(2.5f)
             )
             v.setTextColor(themeColors.modifierText)
         }
@@ -823,7 +824,7 @@ class BurmeseKeyboardService : InputMethodService() {
         val letterEditArrows = listOf(btnEditUp, btnEditDown, btnEditLeft, btnEditRight)
         for (ib in letterEditArrows) {
             ib.background = ThemePalette.makeKeyDrawable(
-                themeColors.letterFace, themeColors.letterShadow, themeColors.letterPressed, radius
+                themeColors.letterFace, themeColors.letterShadow, themeColors.letterPressed, radius, dp(2.5f)
             )
             ib.setColorFilter(themeColors.letterText)
         }
@@ -838,7 +839,7 @@ class BurmeseKeyboardService : InputMethodService() {
                 themeColors.modifierFace,
                 themeColors.modifierShadow,
                 themeColors.modifierPressed,
-                radius
+                radius, dp(2.5f)
             )
             ib.setColorFilter(themeColors.modifierText)
         }
@@ -848,12 +849,12 @@ class BurmeseKeyboardService : InputMethodService() {
                 themeColors.actionFace,
                 themeColors.actionShadow,
                 themeColors.actionPressed,
-                radius
+                radius, dp(2.5f)
             )
             actBtn.setColorFilter(themeColors.actionText)
         }
         btnEditClose.background = ThemePalette.makeKeyDrawable(
-            themeColors.actionFace, themeColors.actionShadow, themeColors.actionPressed, radius
+            themeColors.actionFace, themeColors.actionShadow, themeColors.actionPressed, radius, dp(2.5f)
         )
         btnEditClose.setTextColor(themeColors.actionText)
 
@@ -1389,19 +1390,38 @@ class BurmeseKeyboardService : InputMethodService() {
         }
     }
 
-    private fun cycleLanguageMode() {
+    private fun showLanguageMenu(anchor: View) {
+        val labels = mapOf(
+            KeyboardMode.MYANGLISH to R.string.subtype_myanglish,
+            KeyboardMode.MYANMAR_UNICODE to R.string.subtype_myanmar,
+            KeyboardMode.ENGLISH to R.string.subtype_english
+        )
+        PopupMenu(this, anchor).apply {
+            labels.forEach { (option, label) ->
+                menu.add(0, option.ordinal, option.ordinal, label).apply {
+                    isCheckable = true
+                    isChecked = option == mode
+                    isEnabled = !isPasswordInput || option != KeyboardMode.MYANGLISH
+                }
+            }
+            setOnMenuItemClickListener { item ->
+                switchLanguageMode(KeyboardMode.entries[item.itemId])
+                true
+            }
+            show()
+        }
+    }
+
+    private fun switchLanguageMode(newMode: KeyboardMode) {
+        if (newMode == mode) return
         commitComposingIfNeeded()
         clearUndoState()
         activePanel = ActivePanel.KEYS
-        updatePanelVisibility()
         isSymbolMode = false
         symbolPage = 0
         shiftState = ShiftState.OFF
-        mode = when (mode) {
-            KeyboardMode.MYANGLISH -> KeyboardMode.MYANMAR_UNICODE
-            KeyboardMode.MYANMAR_UNICODE -> KeyboardMode.ENGLISH
-            KeyboardMode.ENGLISH -> KeyboardMode.MYANGLISH
-        }
+        mode = newMode
+        updatePanelVisibility()
         updateModeUi()
         checkAutoCap()
         updateSwipeState()
@@ -1464,7 +1484,7 @@ class BurmeseKeyboardService : InputMethodService() {
                 themeColors.modifierFace,
                 themeColors.modifierShadow,
                 themeColors.modifierPressed,
-                radius
+                radius, dp(2.5f)
             )
             return
         }
@@ -1479,7 +1499,7 @@ class BurmeseKeyboardService : InputMethodService() {
                     themeColors.modifierFace,
                     themeColors.modifierShadow,
                     themeColors.modifierPressed,
-                    radius
+                    radius, dp(2.5f)
                 )
             }
             ShiftState.SHIFTED -> {
@@ -1489,7 +1509,7 @@ class BurmeseKeyboardService : InputMethodService() {
                     themeColors.actionFace,
                     themeColors.actionShadow,
                     themeColors.actionPressed,
-                    radius
+                    radius, dp(2.5f)
                 )
             }
             ShiftState.CAPS_LOCK -> {
@@ -1499,7 +1519,7 @@ class BurmeseKeyboardService : InputMethodService() {
                     themeColors.actionFace,
                     themeColors.actionShadow,
                     themeColors.actionPressed,
-                    radius
+                    radius, dp(2.5f)
                 )
             }
         }

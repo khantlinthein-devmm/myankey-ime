@@ -15,3 +15,21 @@ Android InputMethodService supporting English QWERTY, Burmese Unicode, and Myang
    adb install -r app/build/outputs/apk/debug/app-debug.apk
    adb shell ime enable com.myankey.ime/.BurmeseKeyboardService
    adb shell ime set com.myankey.ime/.BurmeseKeyboardService
+
+
+## Expo Android settings and typing screen
+
+The Expo app in `mobile/` uses the Kotlin system keyboard from `app/`. Prebuild copies the keyboard, its resources, and the advanced settings into the generated Android project. Keep changes to the keyboard in `app/` and regenerate after editing it.
+
+With Node.js 20.19.4 or later, JDK 17, Android SDK Platform 36, Build Tools 35.0.0 and 36.0.0, NDK 27.1.12297006, and CMake 3.22.1 installed:
+
+```sh
+cd mobile
+npm ci
+npm run prebuild
+npm run android
+```
+
+Use this native build on an Android device or emulator. For an APK with the Expo bundle embedded, run `./gradlew :app:assembleRelease` from `mobile/android` (`gradlew.bat` on Windows). The default generated configuration signs the APK with the development key.
+
+Open MyanKey, enable it in Android keyboard settings, and choose it as the active keyboard. In **Try typing**, tap the globe to select English, Burmese Unicode, or Myanglish. Hold the globe to open Android's system keyboard picker.
