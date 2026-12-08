@@ -2,20 +2,6 @@ package com.myankey.ime
 
 object SwipeDecoder {
 
-    private val commonEnglishWords = listOf(
-        "the", "and", "that", "have", "for", "not", "with", "you", "this", "but",
-        "his", "from", "they", "say", "her", "she", "will", "one", "all", "would",
-        "there", "their", "what", "out", "about", "who", "get", "which", "when", "make",
-        "can", "like", "time", "just", "him", "know", "take", "people", "into", "year",
-        "your", "good", "some", "could", "them", "see", "other", "than", "then", "now",
-        "look", "only", "come", "its", "over", "think", "also", "back", "after", "use",
-        "two", "how", "our", "work", "first", "well", "way", "even", "new", "want",
-        "because", "any", "these", "give", "day", "most", "hello", "thanks", "thank",
-        "sorry", "please", "love", "friend", "home", "phone", "meeting", "today",
-        "tomorrow", "morning", "night", "happy", "great", "nice", "food", "water",
-        "coffee", "school", "office", "myanmar", "yangon", "mandalay", "okay"
-    )
-
     private val myanglishSwipeWords: List<Pair<String, String>> by lazy {
         val out = LinkedHashMap<String, String>()
         // Pull from MyanglishTransliterator phrase keys via transliterate or lexicon
@@ -52,7 +38,7 @@ object SwipeDecoder {
         val pathStr = path.joinToString("")
 
         if (mode == KeyboardMode.ENGLISH) {
-            return commonEnglishWords
+            return EnglishDictionary.commonWords
                 .asSequence()
                 .filter { w ->
                     w.first() == first && w.last() == last && isSubsequenceWithSkip(w, pathStr)
@@ -73,7 +59,7 @@ object SwipeDecoder {
         }
 
         // Also allow English swipe matches as fallback options
-        for (w in commonEnglishWords) {
+        for (w in EnglishDictionary.commonWords) {
             if (w.first() == first && w.last() == last && isSubsequenceWithSkip(w, pathStr)) {
                 val lenDiff = kotlin.math.abs(w.length - path.size)
                 scored.add(w to (65 - lenDiff * 5))

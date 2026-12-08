@@ -307,6 +307,22 @@ object MyanglishTransliterator {
         merged
     }
 
+    private val prefixCompletions by lazy {
+        val prefixes = mutableMapOf<String, MutableList<Pair<String, String>>>()
+        // Stable sorting preserves dictionary order for equally long completions.
+        for ((spelling, words) in mergedDictionary.entries.sortedBy { it.key.length }) {
+            for (length in 2 until spelling.length) {
+                val matches = prefixes.getOrPut(spelling.substring(0, length)) { mutableListOf() }
+                if (matches.size < 4) matches.add(spelling to words.first().first)
+            }
+        }
+        prefixes
+    }
+
+    private val nonRomanLetters = Regex("[^a-z]")
+
+    internal fun normalize(raw: String): String = raw.trim().lowercase().replace(nonRomanLetters, "")
+
     data class DictionaryEntry(val spelling: String, val englishMeaning: String)
 
     private val entriesByBurmese: Map<String, DictionaryEntry> by lazy {
@@ -403,7 +419,7 @@ object MyanglishTransliterator {
     )
 
     fun transliterate(raw: String): List<PhoneticCandidate> {
-        val clean = raw.trim().lowercase().replace(Regex("[^a-z]"), "")
+        val clean = normalize(raw)
         if (clean.isEmpty()) return emptyList()
 
         val results = linkedMapOf<String, PhoneticCandidate>()
@@ -429,16 +445,10 @@ object MyanglishTransliterator {
             }
         }
 
-        // Prefix completions from dictionary
         if (clean.length >= 2) {
-            mergedDictionary.entries
-                .asSequence()
-                .filter { it.key.startsWith(clean) && it.key != clean }
-                .sortedBy { it.key.length }
-                .take(4)
-                .forEachIndexed { index, entry ->
-                    add(entry.value.first().first, "Prediction (${entry.key})", 68 - index * 3)
-                }
+            prefixCompletions[clean].orEmpty().forEachIndexed { index, (spelling, text) ->
+                add(text, "Prediction ($spelling)", 68 - index * 3)
+            }
         }
 
         // 1-edit typo tolerance for longer words when no exact dictionary hit exists

@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -33,6 +34,7 @@ import android.widget.Space
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -189,6 +191,10 @@ class BurmeseKeyboardService : InputMethodService() {
     private lateinit var btnOneHanded: ImageButton
 
     private lateinit var candidateContainer: LinearLayout
+    private var candidateSearch: Job? = null
+    private var lastTransliteration: Pair<String, List<PhoneticCandidate>>? = null
+    private var visibleChipCount = 0
+    private var englishSelectionActive = false
     private lateinit var modeBadge: TextView
     private lateinit var btnShift: FrameLayout
     private lateinit var imgShift: ImageView
@@ -1269,6 +1275,7 @@ class BurmeseKeyboardService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        englishSelectionActive = attribute != null && attribute.initialSelStart != attribute.initialSelEnd
         composingBuffer.clear()
         lastCommittedWord = ""
         clearUndoState()
@@ -1329,6 +1336,13 @@ class BurmeseKeyboardService : InputMethodService() {
         if (composingBuffer.isNotEmpty() && candidatesStart == -1 && candidatesEnd == -1) {
             composingBuffer.clear()
             updateCandidates()
+        } else if (mode == KeyboardMode.ENGLISH) {
+            englishSelectionActive = newSelStart != newSelEnd
+            if (!isPasswordInput && !isSymbolMode && activePanel == ActivePanel.KEYS &&
+                (oldSelStart != newSelStart || oldSelEnd != newSelEnd)
+            ) {
+                updateCandidates()
+            }
         }
     }
 
@@ -1624,8 +1638,10 @@ class BurmeseKeyboardService : InputMethodService() {
             }
         }
         lastSpaceTapTime = now
+        val finishedEnglishWord = if (mode == KeyboardMode.ENGLISH) englishCompletionPrefix() else null
         ic.commitText(" ", 1)
         if (mode == KeyboardMode.ENGLISH) {
+            if (finishedEnglishWord != null) lastCommittedWord = finishedEnglishWord
             checkAutoCap()
         }
     }
@@ -1704,9 +1720,12 @@ class BurmeseKeyboardService : InputMethodService() {
         }
     }
 
-    private fun getRankedCandidates(raw: String): List<PhoneticCandidate> {
-        val base = MyanglishTransliterator.transliterate(raw)
-        val cleanRoman = raw.trim().lowercase().replace(Regex("[^a-z]"), "")
+    private fun getRankedCandidates(
+        raw: String,
+        base: List<PhoneticCandidate> = lastTransliteration
+            ?.takeIf { it.first == raw }?.second ?: MyanglishTransliterator.transliterate(raw)
+    ): List<PhoneticCandidate> {
+        val cleanRoman = MyanglishTransliterator.normalize(raw)
         val unigramCounts = learningRepo.cachedUnigrams
         val bigramCounts = learningRepo.cachedBigrams[lastCommittedWord].orEmpty()
         val mappingCounts = learningRepo.cachedMappings[cleanRoman].orEmpty()
@@ -1752,9 +1771,78 @@ class BurmeseKeyboardService : InputMethodService() {
 
     private fun updateCandidates() {
         if (!::candidateContainer.isInitialized) return
-        candidateContainer.removeAllViews()
+        candidateSearch?.cancel()
+        candidateSearch = null
+
+        if (!isPasswordInput && mode == KeyboardMode.MYANGLISH && composingBuffer.isNotEmpty()) {
+            val raw = composingBuffer.toString()
+            val cached = lastTransliteration?.takeIf { it.first == raw }
+            if (cached != null) {
+                renderCandidates(raw, getRankedCandidates(raw, cached.second))
+                return
+            }
+
+            toolbarActions.visibility = View.GONE
+            for (index in 0 until candidateContainer.childCount) {
+                candidateContainer.getChildAt(index).isEnabled = false
+            }
+            candidateSearch = serviceScope.launch {
+                val base = withContext(Dispatchers.Default) { MyanglishTransliterator.transliterate(raw) }
+                if (!isPasswordInput && mode == KeyboardMode.MYANGLISH && raw == composingBuffer.toString()) {
+                    lastTransliteration = raw to base
+                    renderCandidates(raw, getRankedCandidates(raw, base))
+                }
+            }
+        } else {
+            renderCandidates()
+        }
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        candidateSearch?.cancel()
+        candidateSearch = null
+        super.onFinishInputView(finishingInput)
+    }
+
+    private fun englishCompletionPrefix(): String? {
+        val inputType = currentInputEditorInfo?.inputType ?: return null
+        if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT ||
+            inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0 || isPasswordInput || isSymbolMode ||
+            activePanel != ActivePanel.KEYS || englishSelectionActive
+        ) return null
+        when (inputType and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_URI,
+            InputType.TYPE_TEXT_VARIATION_FILTER -> return null
+        }
+
+        val ic = currentInputConnection ?: return null
+        val before: CharSequence
+        val next: Char?
+        val surrounding = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ic.getSurroundingText(33, 1, 0)
+        } else {
+            null
+        }
+        if (surrounding != null) {
+            if (surrounding.selectionStart != surrounding.selectionEnd) return null
+            val text = surrounding.text
+            before = text.subSequence(0, surrounding.selectionStart)
+            next = text.getOrNull(surrounding.selectionEnd)
+        } else {
+            before = ic.getTextBeforeCursor(33, 0) ?: return null
+            next = ic.getTextAfterCursor(1, 0)?.firstOrNull()
+        }
+        val prefix = EnglishDictionary.trailingPrefix(before) ?: return null
+        return prefix.takeUnless { next != null && (next.isLetterOrDigit() || next in "_-'’@") }
+    }
+
+    private fun renderCandidates(raw: String? = null, candidates: List<PhoneticCandidate> = emptyList()) {
+        visibleChipCount = 0
         if (isPasswordInput) {
             toolbarActions.visibility = View.GONE
+            hideUnusedChips()
             return
         }
 
@@ -1774,15 +1862,39 @@ class BurmeseKeyboardService : InputMethodService() {
                     updateCandidates()
                 }
             }
+            hideUnusedChips()
             return
         }
 
-        val isComposingMyanglish = composingBuffer.isNotEmpty() && mode == KeyboardMode.MYANGLISH
-        toolbarActions.visibility = if (isComposingMyanglish) View.GONE else View.VISIBLE
+        val englishPrefix = if (mode == KeyboardMode.ENGLISH) englishCompletionPrefix() else null
+        val englishCompletions = englishPrefix?.let(EnglishDictionary::suggest).orEmpty()
+        toolbarActions.visibility = if (raw != null || englishCompletions.isNotEmpty()) View.GONE else View.VISIBLE
 
-        if (isComposingMyanglish) {
-            val raw = composingBuffer.toString()
-            val candidates = getRankedCandidates(raw)
+        if (englishPrefix != null) {
+            for (word in englishCompletions) {
+                addSuggestionChip(word) {
+                    val ic = currentInputConnection ?: return@addSuggestionChip
+                    if (!ic.getSelectedText(0).isNullOrEmpty() || englishCompletionPrefix() != englishPrefix) {
+                        updateCandidates()
+                        return@addSuggestionChip
+                    }
+                    val suffix = word.substring(englishPrefix.length)
+                    val out = if (spaceAfterChipEnabled) "$suffix " else suffix
+                    if (ic.commitText(out, 1)) {
+                        val previousWord = lastCommittedWord
+                        lastCommittedWord = word
+                        val options = currentInputEditorInfo?.imeOptions ?: 0
+                        if (options and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0) {
+                            serviceScope.launch(Dispatchers.IO) {
+                                learningRepo.recordSelection(previousWord, word)
+                            }
+                        }
+                        checkAutoCap()
+                        updateCandidates()
+                    }
+                }
+            }
+        } else if (raw != null) {
             val emojiAdded = LinkedHashSet<String>()
             for (candidate in candidates) {
                 val entry = MyanglishTransliterator.dictionaryEntry(candidate.text)
@@ -1832,33 +1944,47 @@ class BurmeseKeyboardService : InputMethodService() {
                 }
             }
         }
+        hideUnusedChips()
+    }
+
+    private fun hideUnusedChips() {
+        for (index in visibleChipCount until candidateContainer.childCount) {
+            candidateContainer.getChildAt(index).apply {
+                visibility = View.GONE
+                setOnClickListener(null)
+            }
+        }
     }
 
     private fun addSuggestionChip(label: String, onClick: () -> Unit) {
-        val chip = TextView(this).apply {
-            text = label
-            textSize = 14f
-            setTextColor(themeColors.chipText)
-            background = ThemePalette.makePillDrawable(
+        val chip = candidateContainer.getChildAt(visibleChipCount) as? TextView
+            ?: TextView(this).apply {
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(4f) }
+                candidateContainer.addView(this)
+            }
+        visibleChipCount++
+        if (chip.text.toString() != label) chip.text = label
+        if (chip.tag != themeColors) {
+            chip.tag = themeColors
+            chip.setTextColor(themeColors.chipText)
+            chip.background = ThemePalette.makePillDrawable(
                 themeColors.chipBg,
                 themeColors.chipPressed,
                 themeColors.chipBorder,
                 dpF(16f)
             )
-            setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = dp(4f)
-            }
-            layoutParams = params
-            setOnClickListener {
-                performKeyFeedback(it)
-                onClick()
-            }
+            chip.setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
         }
-        candidateContainer.addView(chip)
+        chip.isEnabled = true
+        chip.visibility = View.VISIBLE
+        chip.setOnClickListener {
+            performKeyFeedback(it)
+            onClick()
+        }
     }
 
     private data class KeyMapping(
